@@ -1,0 +1,210 @@
+import type {
+  ActiveTaskState,
+  AppSettings,
+  AutomationRuntimeStatus,
+  DirectoryEntry,
+  LibraryStats,
+  RenderedTargetPath,
+  ScraperSourceId,
+  TaskHistoryItem,
+  TaskProgressEvent,
+  TrackMetadata,
+  TrackRecord,
+  TrackStatus,
+} from '@sonictag/shared';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (init?.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      ...headers,
+      ...(init?.headers || {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const errObj = data as { error?: string; message?: string };
+    throw new Error(errObj.message || errObj.error || `请求失败 (${res.status})`);
+  }
+  return data as T;
+}
+
+export const api = {
+  getTracks(params?: {
+    status?: TrackStatus | 'all';
+    search?: string;
+    source?: ScraperSourceId | 'all';
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.status && params.status !== 'all') qs.set('status', params.status);
+    if (params?.search) qs.set('search', params.search);
+    if (params?.source && params.source !== 'all') qs.set('source', params.source);
+    const query = qs.toString() ? `?${qs.toString()}` : '';
+    return request<{ tracks: TrackRecord[]; stats: LibraryStats }>(`/api/tracks${query}`);
+  },
+
+  scanLibrary() {
+    return request<{
+      result: {
+        totalFound: number;
+        addedOrUpdated: number;
+        skippedUnchanged: number;
+        removedMissing: number;
+      };
+      stats: LibraryStats;
+    }>('/api/tracks/scan', { method: 'POST', body: '{}' });
+  },
+
+  scrapeTrack(
+    id: string,
+    payload?: {
+      preferredSource?: ScraperSourceId;
+      queryOverride?: { title?: string; artist?: string; album?: string };
+      collectAllCandidates?: boolean;
+    }
+  ) {
+    return request<{ track: TrackRecord; stats: LibraryStats }>(
+      `/api/tracks/${id}/scrape`,
+      { method: 'POST', body: JSON.stringify(payload || {}) }
+    );
+  },
+
+  applyCandidate(id: string, candidateId: string) {
+    return request<{ track: TrackRecord; stats: LibraryStats }>(
+      `/api/tracks/${id}/apply-candidate`,
+      { method: 'POST', body: JSON.stringify({ candidateId }) }
+    );
+  },
+
+  updateMetadata(id: string, meta: Partial<TrackMetadata>) {
+    return request<{ track: TrackRecord; stats: LibraryStats }>(
+      `/api/tracks/${id}/metadata`,
+      { method: 'PATCH', body: JSON.stringify(meta) }
+    );
+  },
+
+  scrapeAll(trackIds?: string[]) {
+    return request<{
+      result: { total: number; succeeded: number; failed: number };
+      stats: LibraryStats;
+    }>('/api/tracks/scrape-all', {
+      method: 'POST',
+      body: JSON.stringify(trackIds ? { trackIds } : {}),
+    });
+  },
+
+  organizeTrack(id: string) {
+    return request<{ track: TrackRecord; stats: LibraryStats }>(
+      `/api/tracks/${id}/organize`,
+      { method: 'POST', body: '{}' }
+    );
+  },
+
+  undoOrganizeTrack(id: string) {
+    return request<{ track: TrackRecord; stats: LibraryStats }>(
+      `/api/tracks/${id}/undo-organize`,
+      { method: 'POST', body: '{}' }
+    );
+  },
+
+  organizeAll(trackIds?: string[]) {
+    return request<{
+      result: { total: number; succeeded: number; failed: number };
+      stats: LibraryStats;
+    }>('/api/tracks/organize-all', {
+      method: 'POST',
+      body: JSON.stringify(trackIds ? { trackIds } : {}),
+    });
+  },
+
+  getSettings() {
+    return request<{ settings: AppSettings }>('/api/settings');
+  },
+
+  saveSettings(settings: Partial<AppSettings>) {
+    return request<{ settings: AppSettings; automationStatus?: AutomationRuntimeStatus }>(
+      '/api/settings',
+      {
+        method: 'PUT',
+        body: JSON.stringify(settings),
+      }
+    );
+  },
+
+  getAutomationStatus() {
+    return request<{ status: AutomationRuntimeStatus }>('/api/automation/status');
+  },
+
+  runAutomationNow() {
+    return request<{ status: AutomationRuntimeStatus; stats: LibraryStats }>(
+      '/api/automation/run-now',
+      {
+        method: 'POST',
+      }
+    );
+  },
+
+  previewTemplate(pathTemplate: string) {
+    return request<{ preview: RenderedTargetPath }>('/api/settings/preview-template', {
+      method: 'POST',
+      body: JSON.stringify({ pathTemplate }),
+    });
+  },
+
+  browseDir(dir?: string) {
+    const q = dir ? `?dir=${encodeURIComponent(dir)}` : '';
+    return request<{
+      current: string;
+      parent: string | null;
+      entries: DirectoryEntry[];
+    }>(`/api/fs/browse${q}`);
+  },
+
+  getTasks() {
+    return request<{ tasks: TaskHistoryItem[] }>('/api/tasks');
+  },
+
+  clearTasks() {
+    return request<{ cleared: number; tasks: TaskHistoryItem[] }>('/api/tasks', {
+      method: 'DELETE',
+    });
+  },
+
+  getActiveTasks() {
+    return request<{ activeTasks: ActiveTaskState[] }>('/api/tasks/active');
+  },
+
+  getVersion() {
+    return request<{ version: string }>('/api/version');
+  },
+
+  subscribeEvents(
+    onProgress: (evt: TaskProgressEvent) => void,
+    onActiveTasks?: (tasks: ActiveTaskState[]) => void
+  ): () => void {
+    const es = new EventSource('/api/events');
+    es.addEventListener('progress', (ev) => {
+      try {
+        const parsed = JSON.parse((ev as MessageEvent).data) as TaskProgressEvent;
+        onProgress(parsed);
+      } catch {
+        // ignore malformed event
+      }
+    });
+    if (onActiveTasks) {
+      es.addEventListener('active-tasks', (ev) => {
+        try {
+          const parsed = JSON.parse((ev as MessageEvent).data) as ActiveTaskState[];
+          onActiveTasks(parsed);
+        } catch {
+          // ignore malformed event
+        }
+      });
+    }
+    return () => es.close();
+  },
+};

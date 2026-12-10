@@ -1,0 +1,305 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { renderPathTemplate } from '@sonictag/shared';
+import { createServer } from './index.js';
+import { convertMetadataToSimplified } from './services/scraper/chinese.js';
+import { getCurrentVersion } from './services/version.js';
+
+function sha256(buf: Buffer): string {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+test('convertMetadataToSimplified converts Traditional Chinese fields and lyrics', () => {
+  const res = convertMetadataToSimplified({
+    title: '斷了的弦',
+    artist: '周杰倫',
+    album: '葉惠美',
+    genre: '華語流行音樂',
+    lyrics: '[00:01.00] 尋找周杰倫的軌跡',
+  });
+  assert.equal(res.title, '断了的弦');
+  assert.equal(res.artist, '周杰伦');
+  assert.equal(res.album, '叶惠美');
+  assert.equal(res.genre, '华语流行音乐');
+  assert.equal(res.lyrics, '[00:01.00] 寻找周杰伦的轨迹');
+});
+
+test('renderPathTemplate renders variables, supports flat paths, and sanitizes illegal characters', () => {
+  const nested = renderPathTemplate(
+    '{albumArtist}/{album} ({year})/{track2} - {title}',
+    {
+      albumArtist: '周杰伦',
+      album: '范特西: 特别版/Live',
+      year: 2001,
+      trackNumber: 3,
+      title: '双截棍?*',
+    },
+    '.flac'
+  );
+  assert.equal(nested.relativePath, '周杰伦/范特西_ 特别版_Live (2001)/03 - 双截棍__.flac');
+
+  const flat = renderPathTemplate(
+    '{artist} - {title}',
+    {
+      artist: '周杰伦',
+      title: '晴天',
+    },
+    '.mp3'
+  );
+  assert.deepEqual(flat.folderSegments, []);
+  assert.equal(flat.relativePath, '周杰伦 - 晴天.mp3');
+});
+
+test('incremental scan + manual metadata + PT-safe hardlink & copy organize workflow', async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'sonictag-test-'));
+  const sourceDir = path.join(tmpRoot, 'source');
+  const targetDir = path.join(tmpRoot, 'target');
+  await fs.mkdir(path.join(sourceDir, 'Fantasy'), { recursive: true });
+  await fs.mkdir(targetDir, { recursive: true });
+
+  // Create dummy audio files
+  const file1 = path.join(sourceDir, 'Fantasy', '01 - 爱在西元前.flac');
+  const file1Bytes = Buffer.from('fLaC-mock-audio-content-track-1-for-pt-seeding-check');
+  await fs.writeFile(file1, file1Bytes);
+  const originalHash = sha256(file1Bytes);
+
+  const { app } = await createServer(':memory:');
+
+  try {
+    // 1. Save settings
+    const saveRes = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      payload: {
+        sourceDir,
+        targetDir,
+        organizeMode: 'hardlink',
+        metadataWriteMode: 'sidecar',
+        hardlinkPtSafe: true,
+        hardlinkWriteSidecar: true,
+        pathTemplate: '{albumArtist}/{album} ({year})/{track2} - {title}',
+      },
+    });
+    assert.equal(saveRes.statusCode, 200);
+
+    // 2. First incremental scan
+    const scan1 = await app.inject({ method: 'POST', url: '/api/tracks/scan' });
+    assert.equal(scan1.statusCode, 200);
+    const scan1Body = scan1.json();
+    assert.equal(scan1Body.result.totalFound, 1);
+    assert.equal(scan1Body.result.addedOrUpdated, 1);
+    assert.equal(scan1Body.stats.pendingScrape, 1);
+
+    // 3. Second incremental scan should skip unchanged file
+    const scan2 = await app.inject({ method: 'POST', url: '/api/tracks/scan' });
+    const scan2Body = scan2.json();
+    assert.equal(scan2Body.result.skippedUnchanged, 1);
+    assert.equal(scan2Body.result.addedOrUpdated, 0);
+
+    // 4. Fetch track & verify unscraped track CANNOT be organized
+    const listRes = await app.inject({ method: 'GET', url: '/api/tracks' });
+    const tracks = listRes.json().tracks;
+    assert.equal(tracks.length, 1);
+    const trackId = tracks[0].id;
+
+    const blockedOrg = await app.inject({
+      method: 'POST',
+      url: `/api/tracks/${trackId}/organize`,
+    });
+    assert.equal(blockedOrg.statusCode, 400);
+    assert.ok(blockedOrg.json().error.includes('尚未刮削'));
+
+    // Simulate scraped metadata
+    const patchRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/tracks/${trackId}/metadata`,
+      payload: {
+        title: '爱在西元前',
+        artist: '周杰伦',
+        albumArtist: '周杰伦',
+        album: '范特西',
+        year: 2001,
+        trackNumber: 1,
+        lyrics: '[00:00.00] 古巴比伦王颁布了汉摩拉比法典',
+      },
+    });
+    assert.equal(patchRes.statusCode, 200);
+    assert.equal(patchRes.json().track.status, 'pending_organize');
+
+    // 5. Organize in hardlink PT-safe mode
+    const orgRes = await app.inject({
+      method: 'POST',
+      url: `/api/tracks/${trackId}/organize`,
+    });
+    assert.equal(orgRes.statusCode, 200);
+    const orgTrack = orgRes.json().track;
+    assert.equal(orgTrack.status, 'organized');
+    assert.ok(orgTrack.targetPath.endsWith('周杰伦/范特西 (2001)/01 - 爱在西元前.flac'));
+
+    // Verify same inode (hardlink) and byte-for-byte identical hash (PT seeding intact!)
+    const [srcStat, dstStat] = await Promise.all([
+      fs.stat(file1),
+      fs.stat(orgTrack.targetPath),
+    ]);
+    assert.equal(srcStat.ino, dstStat.ino);
+    const afterBytes = await fs.readFile(file1);
+    assert.equal(sha256(afterBytes), originalHash);
+
+    // Verify sidecar .lrc and .nfo exist
+    const targetDirOfTrack = path.dirname(orgTrack.targetPath);
+    const lrcContent = await fs.readFile(
+      path.join(targetDirOfTrack, '01 - 爱在西元前.lrc'),
+      'utf8'
+    );
+    assert.ok(lrcContent.includes('汉摩拉比法典'));
+    const nfoContent = await fs.readFile(
+      path.join(targetDirOfTrack, '01 - 爱在西元前.nfo'),
+      'utf8'
+    );
+    assert.ok(nfoContent.includes('<album>范特西</album>'));
+
+    // 5. Modify metadata after organize -> status becomes pending_organize;
+    //    re-organizing removes old hardlink & sidecars so no duplicate hardlinks remain!
+    const oldTargetPath = orgTrack.targetPath;
+    const editRes = await app.inject({
+      method: 'PATCH',
+      url: `/api/tracks/${trackId}/metadata`,
+      payload: {
+        title: '双截棍',
+        album: '范特西重制版',
+      },
+    });
+    assert.equal(editRes.statusCode, 200);
+    assert.equal(editRes.json().track.status, 'pending_organize');
+
+    const reOrgRes = await app.inject({
+      method: 'POST',
+      url: `/api/tracks/${trackId}/organize`,
+      payload: {},
+    });
+    assert.equal(reOrgRes.statusCode, 200);
+    const newTargetPath = reOrgRes.json().track.targetPath;
+    assert.notEqual(newTargetPath, oldTargetPath);
+
+    // Old hardlink & sidecars must be removed
+    await assert.rejects(() => fs.access(oldTargetPath));
+    await assert.rejects(() => fs.access(path.join(targetDirOfTrack, '01 - 爱在西元前.nfo')));
+    await assert.rejects(() => fs.access(path.join(targetDirOfTrack, '01 - 爱在西元前.lrc')));
+
+    // New hardlink exists and still shares inode with original source file
+    const newStat = await fs.stat(newTargetPath);
+    assert.equal(srcStat.ino, newStat.ino);
+
+    // 6. Undo organize -> deletes organized hardlink & sidecars, keeps source file intact
+    const undoRes = await app.inject({
+      method: 'POST',
+      url: `/api/tracks/${trackId}/undo-organize`,
+      payload: {},
+    });
+    assert.equal(undoRes.statusCode, 200);
+    const undoTrack = undoRes.json().track;
+    assert.equal(undoTrack.status, 'pending_organize');
+    assert.equal(undoTrack.targetPath, null);
+    await assert.rejects(() => fs.access(newTargetPath));
+    // Source file must remain completely untouched
+    assert.equal(sha256(await fs.readFile(file1)), originalHash);
+  } finally {
+    await app.close();
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('automation settings persistence, validation, and run-now pipeline', async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'sonictag-auto-'));
+  const sourceDir = path.join(tmpRoot, 'source');
+  const targetDir = path.join(tmpRoot, 'target');
+  const dbPath = path.join(tmpRoot, 'test.sqlite');
+
+  await fs.mkdir(sourceDir, { recursive: true });
+  await fs.mkdir(targetDir, { recursive: true });
+  await fs.writeFile(path.join(sourceDir, '01 - Test Auto.flac'), Buffer.from('fLaC-auto-test'));
+
+  const { app } = await createServer(dbPath);
+  try {
+    // 1. Default automation is disabled -> run-now returns 400
+    const blockedRes = await app.inject({ method: 'POST', url: '/api/automation/run-now' });
+    assert.equal(blockedRes.statusCode, 400);
+
+    // 2. Enable automation with autoScan only (poll mode) & clamp invalid values
+    const saveRes = await app.inject({
+      method: 'PUT',
+      url: '/api/settings',
+      payload: {
+        sourceDir,
+        targetDir,
+        automation: {
+          enabled: true,
+          autoScan: {
+            enabled: true,
+            mode: 'poll',
+            intervalMinutes: 0, // should clamp to 1
+            settleDelaySeconds: 1, // should clamp to 3
+            runOnStartup: false,
+          },
+          autoScrape: {
+            enabled: false,
+            scope: 'new_only',
+            maxPerRun: 20,
+            skipFailed: true,
+          },
+          autoOrganize: {
+            enabled: false,
+            scope: 'new_only',
+            minMatchScore: 120, // should clamp to 100
+            requireCover: true,
+            requireLyrics: false,
+            maxPerRun: 10,
+          },
+        },
+      },
+    });
+    assert.equal(saveRes.statusCode, 200);
+    const savedAuto = saveRes.json().settings.automation;
+    assert.equal(savedAuto.enabled, true);
+    assert.equal(savedAuto.autoScan.intervalMinutes, 1);
+    assert.equal(savedAuto.autoScan.settleDelaySeconds, 3);
+    assert.equal(savedAuto.autoOrganize.minMatchScore, 100);
+
+    // 3. Run automation now -> scans new track
+    const runRes = await app.inject({ method: 'POST', url: '/api/automation/run-now' });
+    assert.equal(runRes.statusCode, 200);
+    const runBody = runRes.json();
+    assert.equal(runBody.stats.total, 1);
+    assert.ok(runBody.status.lastResult.includes('扫描新增 1 首'));
+
+    // 4. Status endpoint reflects enabled state and nextScheduledAt
+    const statusRes = await app.inject({ method: 'GET', url: '/api/automation/status' });
+    assert.equal(statusRes.statusCode, 200);
+    assert.equal(statusRes.json().status.enabled, true);
+    assert.ok(statusRes.json().status.nextScheduledAt);
+  } finally {
+    await app.close();
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('version utility and /api/version endpoint', async () => {
+  assert.ok(/^\d+\.\d+\.\d+/.test(getCurrentVersion()));
+
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'sonictag-ver-test-'));
+  const dbPath = path.join(tmpRoot, 'test.sqlite');
+  const { app } = await createServer(dbPath);
+
+  try {
+    const res = await app.inject({ method: 'GET', url: '/api/version' });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json().version, getCurrentVersion());
+  } finally {
+    await app.close();
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});

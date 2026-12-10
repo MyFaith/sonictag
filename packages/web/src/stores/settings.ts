@@ -1,0 +1,129 @@
+import { defineStore } from 'pinia';
+import { ref } from 'vue';
+import {
+  DEFAULT_AUTOMATION_SETTINGS,
+  DEFAULT_PATH_TEMPLATE,
+  DEFAULT_SOURCE_PRIORITY,
+  type AppSettings,
+  type AutomationRuntimeStatus,
+} from '@sonictag/shared';
+import { api } from '../api/client';
+
+export const useSettingsStore = defineStore('settings', () => {
+  const settings = ref<AppSettings>({
+    sourceDir: '',
+    targetDir: '',
+    organizeMode: 'copy',
+    metadataWriteMode: 'embedded',
+    hardlinkPtSafe: true,
+    hardlinkWriteSidecar: true,
+    copyUseReflink: true,
+    embedTagsOnCopyMove: true,
+    writeLyricsSidecar: true,
+    writeCoverSidecar: true,
+    pathTemplate: DEFAULT_PATH_TEMPLATE,
+    scrapeFields: {
+      title: true,
+      artist: true,
+      albumArtist: true,
+      album: true,
+      year: true,
+      trackNumber: true,
+      discNumber: true,
+      genre: true,
+      cover: true,
+      lyrics: true,
+    },
+    sourcePriority: [...DEFAULT_SOURCE_PRIORITY],
+    enabledSources: [...DEFAULT_SOURCE_PRIORITY],
+    preferSameAlbumSource: true,
+    convertTraditionalToSimplified: true,
+    discogsToken: '',
+    automation: {
+      ...DEFAULT_AUTOMATION_SETTINGS,
+      autoScan: { ...DEFAULT_AUTOMATION_SETTINGS.autoScan },
+      autoScrape: { ...DEFAULT_AUTOMATION_SETTINGS.autoScrape },
+      autoOrganize: { ...DEFAULT_AUTOMATION_SETTINGS.autoOrganize },
+    },
+  });
+
+  const automationStatus = ref<AutomationRuntimeStatus>({
+    enabled: false,
+    running: false,
+    watching: false,
+    watchDir: null,
+    lastRunAt: null,
+    lastResult: null,
+    nextScheduledAt: null,
+  });
+
+  const appVersion = ref<string>('1.0.0');
+  const loaded = ref(false);
+  const saving = ref(false);
+  const runningAutomation = ref(false);
+
+  async function fetchSettings() {
+    const res = await api.getSettings();
+    settings.value = res.settings;
+    loaded.value = true;
+  }
+
+  async function fetchAutomationStatus() {
+    try {
+      const res = await api.getAutomationStatus();
+      automationStatus.value = res.status;
+    } catch {
+      // ignore transient errors
+    }
+  }
+
+  async function save(patch?: Partial<AppSettings>) {
+    saving.value = true;
+    try {
+      const res = await api.saveSettings(patch || settings.value);
+      settings.value = res.settings;
+      if (res.automationStatus) {
+        automationStatus.value = res.automationStatus;
+      }
+      return res.settings;
+    } finally {
+      saving.value = false;
+    }
+  }
+
+  async function runAutomationNow() {
+    runningAutomation.value = true;
+    try {
+      const res = await api.runAutomationNow();
+      automationStatus.value = res.status;
+      return res;
+    } finally {
+      runningAutomation.value = false;
+    }
+  }
+
+  async function fetchVersion() {
+    try {
+      const res = await api.getVersion();
+      if (res.version) {
+        appVersion.value = res.version;
+      }
+    } catch {
+      // keep default fallback version
+    }
+  }
+
+  return {
+    settings,
+    automationStatus,
+    appVersion,
+    loaded,
+    saving,
+    runningAutomation,
+    fetchSettings,
+    fetchAutomationStatus,
+    fetchVersion,
+    save,
+    runAutomationNow,
+  };
+});

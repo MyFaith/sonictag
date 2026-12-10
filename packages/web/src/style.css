@@ -1,0 +1,327 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --color-primary: #DB2777;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #BE185D;
+  --color-on-secondary: #FFFFFF;
+  --color-accent: #2563EB;
+  --color-on-accent: #FFFFFF;
+  --color-background: #F8FAFC;
+  --color-foreground: #0F172A;
+  --color-card: #FFFFFF;
+  --color-card-hover: #F1F5F9;
+  --color-muted: #F1F5F9;
+  --color-muted-foreground: #64748B;
+  --color-border: rgba(15, 23, 42, 0.1);
+  --color-destructive: #DC2626;
+  --color-ring: #DB2777;
+  --font-heading: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-in-out-quart: cubic-bezier(0.76, 0, 0.24, 1);
+}
+
+html.dark {
+  --color-primary: #EC4899;
+  --color-on-primary: #000000;
+  --color-secondary: #DB2777;
+  --color-on-secondary: #FFFFFF;
+  --color-accent: #2563EB;
+  --color-on-accent: #FFFFFF;
+  --color-background: #0F172A;
+  --color-foreground: #FFFFFF;
+  --color-card: #192134;
+  --color-card-hover: #1E2940;
+  --color-muted: #201A32;
+  --color-muted-foreground: #94A3B8;
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-destructive: #DC2626;
+  --color-ring: #EC4899;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-background);
+  color: var(--color-foreground);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+}
+
+/* Custom sleek scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.3);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.5);
+}
+
+/* Visible accessible focus ring (inset/zero-offset so overflow containers never clip it) */
+button:focus-visible,
+a:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 0px;
+}
+
+input:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--color-ring);
+  box-shadow: inset 0 0 0 1px var(--color-ring);
+}
+
+/* Indeterminate progress bar animation */
+@keyframes indeterminate-bar {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+.animate-indeterminate {
+  animation: indeterminate-bar 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Flowing shimmer sweep pushing progress bar forward */
+@keyframes progress-sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(250%);
+  }
+}
+
+.progress-sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.progress-sweep::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
+  );
+  animation: progress-sweep 1.5s ease-in-out infinite;
+}
+
+/* ============================================================================
+ * Non-linear Transition System (Expo Deceleration & Spring Overshoot)
+ * ============================================================================ */
+
+/* 1. Page & Settings Section Switching */
+.page-switch-enter-active {
+  transition:
+    opacity 260ms var(--ease-out-expo),
+    transform 300ms var(--ease-out-expo);
+}
+.page-switch-leave-active {
+  transition:
+    opacity 150ms cubic-bezier(0.4, 0, 1, 1),
+    transform 150ms cubic-bezier(0.4, 0, 1, 1);
+}
+.page-switch-enter-from {
+  opacity: 0;
+  transform: translateY(10px) scale(0.994);
+}
+.page-switch-leave-to {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.996);
+}
+
+/* 2. Sub-tab Content Glide */
+.tab-fade-enter-active {
+  transition:
+    opacity 220ms var(--ease-out-expo),
+    transform 240ms var(--ease-out-expo);
+}
+.tab-fade-leave-active {
+  transition:
+    opacity 120ms ease-in,
+    transform 120ms ease-in;
+}
+.tab-fade-enter-from {
+  opacity: 0;
+  transform: translateX(8px);
+}
+.tab-fade-leave-to {
+  opacity: 0;
+  transform: translateX(-6px);
+}
+
+/* 3. Right-side Detail Panel Drawer */
+.drawer-right-enter-active {
+  transition:
+    opacity 280ms var(--ease-out-expo),
+    transform 340ms var(--ease-out-expo);
+}
+.drawer-right-leave-active {
+  transition:
+    opacity 180ms cubic-bezier(0.4, 0, 1, 1),
+    transform 200ms cubic-bezier(0.4, 0, 1, 1);
+}
+.drawer-right-enter-from {
+  opacity: 0;
+  transform: translateX(28px) scale(0.985);
+}
+.drawer-right-leave-to {
+  opacity: 0;
+  transform: translateX(20px) scale(0.99);
+}
+
+/* 4. Modal Backdrop + Spring Panel Pop */
+.modal-spring-enter-active {
+  transition: opacity 220ms var(--ease-out-expo);
+}
+.modal-spring-leave-active {
+  transition: opacity 160ms ease-in;
+}
+.modal-spring-enter-from,
+.modal-spring-leave-to {
+  opacity: 0;
+}
+.modal-spring-enter-active .modal-panel {
+  transition:
+    transform 340ms var(--ease-spring),
+    opacity 220ms var(--ease-out-expo);
+}
+.modal-spring-leave-active .modal-panel {
+  transition:
+    transform 160ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 140ms ease-in;
+}
+.modal-spring-enter-from .modal-panel {
+  opacity: 0;
+  transform: translateY(14px) scale(0.94);
+}
+.modal-spring-leave-to .modal-panel {
+  opacity: 0;
+  transform: translateY(8px) scale(0.96);
+}
+
+/* 5. Toast Notifications Spring Slide + Reflow */
+.toast-spring-enter-active {
+  transition:
+    opacity 240ms var(--ease-out-expo),
+    transform 340ms var(--ease-spring);
+}
+.toast-spring-leave-active {
+  transition:
+    opacity 180ms ease-in,
+    transform 220ms cubic-bezier(0.4, 0, 1, 1);
+}
+.toast-spring-move {
+  transition: transform 280ms var(--ease-out-expo);
+}
+.toast-spring-enter-from {
+  opacity: 0;
+  transform: translateX(32px) scale(0.94);
+}
+.toast-spring-leave-to {
+  opacity: 0;
+  transform: translateX(24px) scale(0.95);
+}
+
+/* 6. Smooth Non-linear Accordion (CSS Grid Row Interpolation) */
+.accordion-grid {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 300ms var(--ease-out-expo),
+    opacity 220ms var(--ease-out-expo);
+}
+.accordion-grid.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.accordion-inner {
+  overflow: hidden;
+}
+.accordion-inner > * {
+  transition: transform 280ms var(--ease-out-expo);
+}
+.accordion-grid:not(.is-open) .accordion-inner > * {
+  transform: translateY(-6px);
+}
+.accordion-grid.is-open .accordion-inner > * {
+  transform: translateY(0);
+}
+
+/* 7. Tactile Non-linear Micro-interactions */
+.interactive-lift {
+  transition:
+    transform 260ms var(--ease-out-expo),
+    box-shadow 260ms var(--ease-out-expo),
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+.interactive-lift:hover {
+  transform: translateY(-2px);
+}
+.interactive-lift:active {
+  transform: translateY(0) scale(0.985);
+  transition-duration: 120ms;
+}
+
+.interactive-press {
+  transition:
+    transform 200ms var(--ease-spring),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease,
+    box-shadow 200ms ease;
+}
+.interactive-press:active:not(:disabled) {
+  transform: scale(0.96);
+  transition-duration: 90ms;
+}
+
+.spring-icon {
+  transition: transform 320ms var(--ease-spring);
+}
+.group:hover .spring-icon {
+  transform: scale(1.1) rotate(-3deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

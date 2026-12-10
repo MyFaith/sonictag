@@ -1,0 +1,17 @@
+{
+  "name": "sonictag",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Music metadata scraper & library organizer web service",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @sonictag/server --filter @sonictag/web dev",
+    "dev:server": "pnpm --filter @sonictag/server dev",
+    "dev:web": "pnpm --filter @sonictag/web dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2"
+  }
+}
