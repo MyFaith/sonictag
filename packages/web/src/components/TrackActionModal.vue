@@ -33,6 +33,7 @@ const settingsStore = useSettingsStore();
 const queryTitle = ref('');
 const queryArtist = ref('');
 const queryAlbum = ref('');
+const initialQuery = ref({ title: '', artist: '', album: '' });
 const preferredSource = ref<ScraperSourceId | ''>('');
 
 const sourceOptions = computed(() => {
@@ -57,6 +58,11 @@ watch(
     queryTitle.value = m.title || '';
     queryArtist.value = m.artist || '';
     queryAlbum.value = '';
+    initialQuery.value = {
+      title: queryTitle.value.trim(),
+      artist: queryArtist.value.trim(),
+      album: '',
+    };
     if (
       preferredSource.value &&
       !settingsStore.settings.enabledSources.includes(preferredSource.value)
@@ -111,13 +117,23 @@ const isBusy = computed(
 
 async function handleSubmitScrape() {
   if (isBusy.value) return;
+  const nextTitle = queryTitle.value.trim();
+  const nextArtist = queryArtist.value.trim();
+  const nextAlbum = queryAlbum.value.trim();
+  const hasEditedQuery =
+    nextTitle !== initialQuery.value.title ||
+    nextArtist !== initialQuery.value.artist ||
+    nextAlbum !== initialQuery.value.album;
+
   await library.scrapeOne(props.track.id, {
     preferredSource: preferredSource.value || undefined,
-    queryOverride: {
-      title: queryTitle.value.trim() || undefined,
-      artist: queryArtist.value.trim() || undefined,
-      album: queryAlbum.value.trim() || undefined,
-    },
+    queryOverride: hasEditedQuery
+      ? {
+          title: nextTitle || undefined,
+          artist: nextArtist || undefined,
+          album: nextAlbum || undefined,
+        }
+      : undefined,
   });
   emit('close');
 }

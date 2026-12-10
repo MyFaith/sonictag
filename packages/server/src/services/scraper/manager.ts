@@ -358,7 +358,12 @@ export async function scrapeSingleTrack(
   }
 
   try {
-    const hasOverride = Boolean(options.queryOverride);
+    const hasOverride = Boolean(
+      options.queryOverride &&
+        (options.queryOverride.title?.trim() ||
+          options.queryOverride.artist?.trim() ||
+          options.queryOverride.album?.trim())
+    );
     const inferredAlbum = inferAlbumFromRelativePath(track.relativePath);
     const baseArtist = hasOverride
       ? options.queryOverride?.artist?.trim() || undefined
