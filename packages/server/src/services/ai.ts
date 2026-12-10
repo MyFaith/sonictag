@@ -62,27 +62,34 @@ async function callAiModel(
     'Content-Type': 'application/json',
   };
 
-  let body: Record<string, unknown>;
+  let baseBody: Record<string, unknown>;
+  let noThinkingExtras: Record<string, unknown> = {};
   if (ai.apiType === 'anthropic') {
     headers['x-api-key'] = ai.apiKey.trim();
     headers['anthropic-version'] = '2023-06-01';
-    body = {
+    baseBody = {
       model: ai.model.trim(),
       max_tokens: 2048,
       temperature: 0.2,
       system: systemPrompt,
       messages: [{ role: 'user', content: userPrompt }],
     };
+    noThinkingExtras = {
+      thinking: { type: 'disabled' },
+    };
   } else if (ai.apiType === 'openai-responses') {
     headers.Authorization = `Bearer ${ai.apiKey.trim()}`;
-    body = {
+    baseBody = {
       model: ai.model.trim(),
       instructions: systemPrompt,
       input: userPrompt,
     };
+    noThinkingExtras = {
+      reasoning: { effort: 'none' },
+    };
   } else {
     headers.Authorization = `Bearer ${ai.apiKey.trim()}`;
-    body = {
+    baseBody = {
       model: ai.model.trim(),
       temperature: 0.2,
       messages: [
@@ -90,16 +97,33 @@ async function callAiModel(
         { role: 'user', content: userPrompt },
       ],
     };
+    noThinkingExtras = {
+      reasoning_effort: 'none',
+    };
   }
 
-  const res = await fetch(endpoint, {
+  let res = await fetch(endpoint, {
     method: 'POST',
     headers,
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...baseBody, ...noThinkingExtras }),
     signal: AbortSignal.timeout(timeoutMs),
   });
 
-  const rawText = await res.text();
+  let rawText = await res.text();
+  // Fallback for models/endpoints that reject explicit reasoning/thinking-disable fields
+  if (
+    res.status === 400 &&
+    Object.keys(noThinkingExtras).length > 0 &&
+    /reasoning|thinking|effort|unknown|unrecognized|unsupported|extra_forbidden/i.test(rawText)
+  ) {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(baseBody),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    rawText = await res.text();
+  }
   if (!res.ok) {
     let errDetail = rawText.slice(0, 240);
     try {
@@ -133,6 +157,7 @@ async function callAiModel(
     const output = Array.isArray(data.output) ? data.output : [];
     for (const item of output) {
       if (!item || typeof item !== 'object') continue;
+      if ((item as { type?: string }).type === 'reasoning') continue;
       const content = (item as { content?: unknown }).content;
       if (!Array.isArray(content)) continue;
       for (const part of content) {
