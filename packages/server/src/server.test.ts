@@ -7,6 +7,11 @@ import crypto from 'node:crypto';
 import { renderPathTemplate } from '@sonictag/shared';
 import { createServer } from './index.js';
 import { convertMetadataToSimplified } from './services/scraper/chinese.js';
+import {
+  buildSearchKeyword,
+  scoreCandidate,
+} from './services/scraper/base.js';
+import { inferAlbumFromRelativePath } from './services/scraper/manager.js';
 import { getCurrentVersion } from './services/version.js';
 
 function sha256(buf: Buffer): string {
@@ -429,4 +434,52 @@ test('auth: mandatory initial setup, route guard, login, change password, logout
   } finally {
     await app.close();
   }
+});
+
+test('scraper scoring: normalizes Traditional/Simplified Chinese and penalizes album mismatch', () => {
+  const query = {
+    title: '全是爱',
+    artist: 'Beyond',
+    album: '海闊天空',
+    duration: 240,
+  };
+
+  const rightAlbum = scoreCandidate(query, {
+    title: '全是爱',
+    artist: 'BEYOND',
+    album: '海阔天空',
+    duration: 240,
+  });
+  const wrongAlbum = scoreCandidate(query, {
+    title: '全是爱',
+    artist: 'BEYOND',
+    album: '凭著爱',
+    duration: 240,
+  });
+
+  assert.equal(rightAlbum.score, 100);
+  assert.ok(rightAlbum.reason.includes('专辑一致'));
+  assert.ok(wrongAlbum.score < 82, `expected wrong album score < 82, got ${wrongAlbum.score}`);
+});
+
+test('inferAlbumFromRelativePath and buildSearchKeyword handle folder hints and album search', () => {
+  assert.equal(
+    inferAlbumFromRelativePath('Beyond - 海闊天空 (1993) [FLAC]/05 - 全是爱.flac'),
+    '海闊天空'
+  );
+  assert.equal(
+    inferAlbumFromRelativePath('Beyond - 海闊天空 (1993)/CD1/01.flac'),
+    '海闊天空'
+  );
+  assert.equal(inferAlbumFromRelativePath('01 - single.flac'), undefined);
+
+  assert.equal(
+    buildSearchKeyword({
+      title: '全是爱',
+      artist: 'Beyond',
+      album: '海阔天空',
+      searchWithAlbum: true,
+    }),
+    '全是爱 海阔天空 Beyond'
+  );
 });

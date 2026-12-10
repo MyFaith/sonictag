@@ -47,7 +47,7 @@ export const qqScraper: ScraperProvider = {
         module: 'music.search.SearchCgiService',
         param: {
           grp: 1,
-          num_per_page: 5,
+          num_per_page: 8,
           page_num: 1,
           query: keyword,
           search_type: 0,

@@ -51,7 +51,7 @@ export const neteaseScraper: ScraperProvider = {
     const keyword = buildSearchKeyword(query);
     if (!keyword) return [];
 
-    const url = `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(keyword)}&type=1&limit=5&offset=0`;
+    const url = `https://music.163.com/api/cloudsearch/pc?s=${encodeURIComponent(keyword)}&type=1&limit=8&offset=0`;
     const data = await fetchJson<NeteaseSearchResponse>(url, {
       method: 'POST',
       headers: {

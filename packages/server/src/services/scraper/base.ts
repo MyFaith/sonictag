@@ -1,10 +1,13 @@
 import type { ScrapeCandidate, ScraperSourceId } from '@sonictag/shared';
+import { toSimplified } from './chinese.js';
 
 export interface ScrapeQuery {
   title: string;
   artist?: string;
   album?: string;
   duration?: number;
+  /** When true, include album in search keyword for targeted album matching */
+  searchWithAlbum?: boolean;
 }
 
 export interface ScraperContext {
@@ -62,13 +65,14 @@ export async function fetchText(
 
 export function normalizeText(str?: string): string {
   if (!str) return '';
-  return str
+  const simplified = toSimplified(str) || str;
+  return simplified
     .toLowerCase()
     .replace(/[\s\-_.,'"`()[\]{}【】（）《》·!！?？:：/\\]+/g, ' ')
     .trim();
 }
 
-function tokenSimilarity(a: string, b: string): number {
+export function tokenSimilarity(a?: string, b?: string): number {
   const na = normalizeText(a);
   const nb = normalizeText(b);
   if (!na || !nb) return 0;
@@ -108,8 +112,10 @@ export function scoreCandidate(
 ): { score: number; reason: string } {
   const titleSim = tokenSimilarity(query.title, candidate.title);
   const artistSim = query.artist ? tokenSimilarity(query.artist, candidate.artist) : 0.6;
+  const hasQueryAlbum = Boolean(query.album?.trim());
+  const hasCandidateAlbum = Boolean(candidate.album?.trim());
   const albumSim =
-    query.album && candidate.album ? tokenSimilarity(query.album, candidate.album) : 0.5;
+    hasQueryAlbum && hasCandidateAlbum ? tokenSimilarity(query.album, candidate.album) : 0.5;
 
   let durationBonus = 0;
   if (query.duration && candidate.duration) {
@@ -119,14 +125,23 @@ export function scoreCandidate(
     else if (diff > 30) durationBonus = -12;
   }
 
-  const rawScore = titleSim * 52 + artistSim * 28 + albumSim * 14 + durationBonus;
+  let rawScore: number;
+  if (hasQueryAlbum) {
+    rawScore = titleSim * 44 + artistSim * 26 + albumSim * 22 + durationBonus;
+    // Penalize clear album mismatch so we don't early-exit on compilation/other-album hits
+    if (hasCandidateAlbum && albumSim < 0.35) {
+      rawScore -= 14;
+    }
+  } else {
+    rawScore = titleSim * 52 + artistSim * 28 + albumSim * 14 + durationBonus;
+  }
   const score = Math.max(0, Math.min(100, Math.round(rawScore)));
 
   const reasons: string[] = [];
   if (titleSim >= 0.9) reasons.push('标题精确');
   else if (titleSim >= 0.6) reasons.push('标题相近');
   if (query.artist && artistSim >= 0.8) reasons.push('歌手匹配');
-  if (query.album && candidate.album && albumSim >= 0.75) reasons.push('专辑一致');
+  if (hasQueryAlbum && hasCandidateAlbum && albumSim >= 0.75) reasons.push('专辑一致');
   if (durationBonus >= 4) reasons.push('时长吻合');
 
   return {
@@ -136,5 +151,8 @@ export function scoreCandidate(
 }
 
 export function buildSearchKeyword(query: ScrapeQuery): string {
+  if (query.searchWithAlbum && query.album) {
+    return [query.title, query.album, query.artist].filter(Boolean).join(' ').trim();
+  }
   return [query.title, query.artist].filter(Boolean).join(' ').trim();
 }
