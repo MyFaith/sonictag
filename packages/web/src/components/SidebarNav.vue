@@ -1,12 +1,11 @@
 <script lang="ts">
-export type NavTab = 'library' | 'tasks' | 'settings';
+export type NavTab = 'library' | 'tasks' | 'settings' | 'about';
 export type SettingsSection =
   | 'directories'
   | 'organize'
   | 'naming'
   | 'scrapers'
-  | 'automation'
-  | 'about';
+  | 'automation';
 </script>
 
 <script setup lang="ts">
@@ -188,13 +187,6 @@ const navGroups: NavGroup[] = [
         label: '自动化',
         icon: Bot,
       },
-      {
-        key: 'settings:about',
-        tab: 'settings',
-        settingsSection: 'about',
-        label: '关于',
-        icon: Info,
-      },
     ],
   },
 ];
@@ -229,6 +221,7 @@ function toggleGroup(id: NavGroupId) {
 watch(
   () => props.activeTab,
   (tab) => {
+    if (tab === 'about') return;
     const groupId: NavGroupId = tab === 'settings' ? 'settings' : 'workspace';
     if (!expandedGroups.value.has(groupId)) {
       const next = new Set(expandedGroups.value);
@@ -467,6 +460,40 @@ function handleGoHome() {
             </button>
           </div>
         </div>
+
+        <!-- Level 1 Standalone Item #3: About (Collapsed) -->
+        <div class="border-t border-slate-200 pt-2 dark:border-white/[0.08]">
+          <button
+            type="button"
+            aria-label="关于"
+            :aria-current="activeTab === 'about' ? 'page' : undefined"
+            :class="[
+              'interactive-press relative mx-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl transition-colors duration-150',
+              activeTab === 'about'
+                ? 'bg-[#EC4899]/12 text-[#DB2777] ring-1 ring-inset ring-[#EC4899]/30 dark:bg-[#EC4899]/15 dark:text-[#EC4899] dark:ring-[#EC4899]/35'
+                : 'text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/[0.06] dark:hover:text-white',
+            ]"
+            @click="selectChild({ key: 'about', tab: 'about', label: '关于', icon: Info })"
+            @mouseenter="
+              showTooltip($event, {
+                title: '关于',
+                subtitle: '项目信息与环境检测',
+                badge: `v${settingsStore.appVersion}`,
+              })
+            "
+            @mouseleave="hideTooltip"
+            @focus="
+              showTooltip($event, {
+                title: '关于',
+                subtitle: '项目信息与环境检测',
+                badge: `v${settingsStore.appVersion}`,
+              })
+            "
+            @blur="hideTooltip"
+          >
+            <Info class="h-4.5 w-4.5 shrink-0" aria-hidden="true" />
+          </button>
+        </div>
       </template>
 
       <!-- Expanded Two-Level Hierarchical Navigation -->
@@ -603,6 +630,34 @@ function handleGoHome() {
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- Level 1 Standalone Item #3: About (Expanded) -->
+        <div>
+          <button
+            type="button"
+            :aria-current="activeTab === 'about' ? 'page' : undefined"
+            :class="[
+              'interactive-press flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-semibold transition-colors duration-150',
+              activeTab === 'about'
+                ? 'bg-[#EC4899]/10 text-[#BE185D] ring-1 ring-inset ring-[#EC4899]/25 dark:bg-[#EC4899]/15 dark:text-[#F472B6] dark:ring-[#EC4899]/30'
+                : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-white/[0.04] dark:hover:text-white',
+            ]"
+            @click="selectChild({ key: 'about', tab: 'about', label: '关于', icon: Info })"
+          >
+            <span class="flex items-center gap-2.5">
+              <Info
+                :class="[
+                  'h-4 w-4 shrink-0 transition-colors',
+                  activeTab === 'about'
+                    ? 'text-[#DB2777] dark:text-[#EC4899]'
+                    : 'text-slate-400 dark:text-slate-500',
+                ]"
+                aria-hidden="true"
+              />
+              <span class="truncate">关于</span>
+            </span>
+          </button>
         </div>
       </template>
     </nav>

@@ -8,6 +8,7 @@ import ToastContainer from './components/ToastContainer.vue';
 import LibraryView from './views/LibraryView.vue';
 import SettingsView from './views/SettingsView.vue';
 import TasksView from './views/TasksView.vue';
+import AboutView from './views/AboutView.vue';
 import { useLibraryStore } from './stores/library';
 import { useSettingsStore } from './stores/settings';
 
@@ -17,7 +18,6 @@ const VALID_SETTINGS_SECTIONS: SettingsSection[] = [
   'naming',
   'scrapers',
   'automation',
-  'about',
 ];
 
 function parseRoute(pathname: string): {
@@ -27,6 +27,9 @@ function parseRoute(pathname: string): {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   if (normalized === '/tasks') {
     return { tab: 'tasks', settingsSection: 'directories' };
+  }
+  if (normalized === '/about') {
+    return { tab: 'about', settingsSection: 'directories' };
   }
   if (normalized === '/settings' || normalized.startsWith('/settings/')) {
     const sub = normalized.split('/')[2] as SettingsSection | undefined;
@@ -50,6 +53,8 @@ function navigateTo(payload: { tab: NavTab; settingsSection?: SettingsSection })
   let targetPath = '/';
   if (payload.tab === 'tasks') {
     targetPath = '/tasks';
+  } else if (payload.tab === 'about') {
+    targetPath = '/about';
   } else if (payload.tab === 'settings') {
     const section = payload.settingsSection ?? activeSettingsSection.value;
     activeSettingsSection.value = section;
@@ -119,6 +124,7 @@ onUnmounted(() => {
           @open-settings="navigateTo({ tab: 'settings', settingsSection: 'directories' })"
         />
         <TasksView v-else-if="activeTab === 'tasks'" key="tasks" />
+        <AboutView v-else-if="activeTab === 'about'" key="about" />
         <SettingsView v-else key="settings" :active-section="activeSettingsSection" />
       </Transition>
     </main>
