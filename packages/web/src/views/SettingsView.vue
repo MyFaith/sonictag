@@ -29,6 +29,9 @@ import {
   ShieldCheck,
   Layers,
   Cpu,
+  AlertTriangle,
+  XCircle,
+  Terminal,
 } from 'lucide-vue-next';
 import type { SettingsSection } from '../components/SidebarNav.vue';
 import {
@@ -154,17 +157,45 @@ function toggleAllScrapeFields() {
   }
 }
 
+const envSummary = computed(() => {
+  const checks = settingsStore.environmentInfo?.checks || [];
+  if (!checks.length) return null;
+  const missingCount = checks.filter((c) => c.status === 'missing').length;
+  const warnCount = checks.filter((c) => c.status === 'warn').length;
+  if (missingCount > 0) {
+    return {
+      tone: 'danger' as const,
+      label: `${missingCount} 项必需依赖异常`,
+    };
+  }
+  if (warnCount > 0) {
+    return {
+      tone: 'warn' as const,
+      label: `${warnCount} 项可选依赖未就绪`,
+    };
+  }
+  return {
+    tone: 'ok' as const,
+    label: `全部 ${checks.length} 项环境依赖已就绪`,
+  };
+});
+
 watch(
   () => props.activeSection,
   (sec) => {
     if (sec === 'automation') {
       settingsStore.fetchAutomationStatus();
+    } else if (sec === 'about' && !settingsStore.environmentInfo) {
+      settingsStore.fetchEnvironment();
     }
   }
 );
 
 onMounted(() => {
   settingsStore.fetchAutomationStatus();
+  if (props.activeSection === 'about') {
+    settingsStore.fetchEnvironment();
+  }
 });
 
 function openPicker(field: 'sourceDir' | 'targetDir') {
@@ -1618,6 +1649,133 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
           <p class="mt-2.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
             支持独立开关控制自动监听新曲入库、自动刮削与自动整理，可灵活配置写入防抖、匹配度门槛及封面/歌词校验条件，全程记录逐曲任务日志。
           </p>
+        </div>
+      </section>
+
+      <!-- Environment & Dependency Check -->
+      <section
+        class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="flex items-center gap-2">
+              <Terminal class="h-4 w-4 text-[#DB2777] dark:text-[#EC4899]" />
+              <h4 class="text-sm font-semibold text-slate-900 dark:text-white">
+                运行环境与支持库检测
+              </h4>
+            </div>
+            <span
+              v-if="envSummary"
+              :class="[
+                'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ring-1 ring-inset',
+                envSummary.tone === 'ok'
+                  ? 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30'
+                  : envSummary.tone === 'warn'
+                    ? 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30'
+                    : 'bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/15 dark:text-red-300 dark:ring-red-500/30',
+              ]"
+            >
+              {{ envSummary.label }}
+            </span>
+            <span
+              v-if="settingsStore.environmentInfo"
+              class="font-mono-code rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-500 dark:bg-white/[0.06] dark:text-slate-400"
+            >
+              {{ settingsStore.environmentInfo.platform }} · {{ settingsStore.environmentInfo.arch }}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            :disabled="settingsStore.checkingEnvironment"
+            class="interactive-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-slate-200 dark:hover:bg-white/[0.06]"
+            @click="settingsStore.fetchEnvironment()"
+          >
+            <RefreshCw
+              :class="['h-3.5 w-3.5', settingsStore.checkingEnvironment ? 'animate-spin' : '']"
+            />
+            {{ settingsStore.checkingEnvironment ? '检测中...' : '重新检测' }}
+          </button>
+        </div>
+
+        <div
+          v-if="settingsStore.checkingEnvironment && !settingsStore.environmentInfo"
+          class="mt-4 flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-6 text-xs text-slate-500 dark:border-white/[0.06] dark:bg-[#0F172A]/60 dark:text-slate-400"
+        >
+          <Loader2 class="h-4 w-4 animate-spin text-[#DB2777] dark:text-[#EC4899]" />
+          正在检测系统运行环境与外部依赖...
+        </div>
+
+        <div v-else-if="settingsStore.environmentInfo" class="mt-4 divide-y divide-slate-200/80 overflow-hidden rounded-xl border border-slate-200/80 dark:divide-white/[0.06] dark:border-white/[0.08]">
+          <div
+            v-for="item in settingsStore.environmentInfo.checks"
+            :key="item.id"
+            class="flex flex-col gap-2 bg-slate-50/40 px-4 py-3 transition-colors hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between dark:bg-[#0F172A]/40 dark:hover:bg-[#0F172A]/80"
+          >
+            <div class="flex min-w-0 items-start gap-3">
+              <CheckCircle2
+                v-if="item.status === 'ok'"
+                class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+              />
+              <AlertTriangle
+                v-else-if="item.status === 'warn'"
+                class="mt-0.5 h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400"
+              />
+              <XCircle
+                v-else
+                class="mt-0.5 h-4 w-4 shrink-0 text-red-500 dark:text-red-400"
+              />
+
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-xs font-semibold text-slate-900 dark:text-white">
+                    {{ item.name }}
+                  </span>
+                  <span
+                    :class="[
+                      'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                      item.required
+                        ? 'bg-slate-200/80 text-slate-600 dark:bg-white/[0.08] dark:text-slate-300'
+                        : 'bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300',
+                    ]"
+                  >
+                    {{ item.required ? '必需' : '可选' }}
+                  </span>
+                </div>
+                <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  {{ item.description }}
+                </p>
+                <p
+                  v-if="item.path"
+                  class="font-mono-code mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500"
+                  :title="item.path"
+                >
+                  路径：{{ item.path }}
+                </p>
+                <p
+                  v-else-if="item.detail && item.status !== 'ok'"
+                  class="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400"
+                >
+                  {{ item.detail }}
+                </p>
+              </div>
+            </div>
+
+            <div class="flex shrink-0 items-center gap-2 pl-7 sm:pl-0">
+              <span
+                v-if="item.version"
+                class="font-mono-code rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:border-white/[0.1] dark:bg-[#192134] dark:text-slate-200"
+              >
+                {{ item.version }}
+              </span>
+              <span
+                v-else
+                class="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+              >
+                未安装
+              </span>
+            </div>
+          </div>
         </div>
       </section>
 

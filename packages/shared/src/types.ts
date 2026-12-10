@@ -313,3 +313,25 @@ export interface DirectoryEntry {
   path: string;
   isDirectory: boolean;
 }
+
+export type EnvCheckStatus = 'ok' | 'warn' | 'missing';
+
+export interface EnvCheckItem {
+  id: string;
+  name: string;
+  category: 'runtime' | 'binary' | 'library';
+  required: boolean;
+  status: EnvCheckStatus;
+  version: string | null;
+  path?: string | null;
+  description: string;
+  detail?: string;
+}
+
+export interface EnvironmentInfo {
+  checkedAt: string;
+  platform: string;
+  arch: string;
+  nodeVersion: string;
+  checks: EnvCheckItem[];
+}

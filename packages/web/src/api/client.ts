@@ -3,6 +3,7 @@ import type {
   AppSettings,
   AutomationRuntimeStatus,
   DirectoryEntry,
+  EnvironmentInfo,
   LibraryStats,
   RenderedTargetPath,
   ScraperSourceId,
@@ -180,6 +181,10 @@ export const api = {
 
   getVersion() {
     return request<{ version: string }>('/api/version');
+  },
+
+  getEnvironment() {
+    return request<{ environment: EnvironmentInfo }>('/api/environment');
   },
 
   subscribeEvents(

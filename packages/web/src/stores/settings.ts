@@ -6,6 +6,7 @@ import {
   DEFAULT_SOURCE_PRIORITY,
   type AppSettings,
   type AutomationRuntimeStatus,
+  type EnvironmentInfo,
 } from '@sonictag/shared';
 import { api } from '../api/client';
 
@@ -58,6 +59,8 @@ export const useSettingsStore = defineStore('settings', () => {
   });
 
   const appVersion = ref<string>('1.0.0');
+  const environmentInfo = ref<EnvironmentInfo | null>(null);
+  const checkingEnvironment = ref(false);
   const loaded = ref(false);
   const saving = ref(false);
   const runningAutomation = ref(false);
@@ -113,16 +116,32 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  async function fetchEnvironment() {
+    checkingEnvironment.value = true;
+    try {
+      const res = await api.getEnvironment();
+      environmentInfo.value = res.environment;
+      return res.environment;
+    } catch {
+      return environmentInfo.value;
+    } finally {
+      checkingEnvironment.value = false;
+    }
+  }
+
   return {
     settings,
     automationStatus,
     appVersion,
+    environmentInfo,
+    checkingEnvironment,
     loaded,
     saving,
     runningAutomation,
     fetchSettings,
     fetchAutomationStatus,
     fetchVersion,
+    fetchEnvironment,
     save,
     runAutomationNow,
   };

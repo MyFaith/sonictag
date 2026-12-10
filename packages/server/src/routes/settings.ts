@@ -12,6 +12,7 @@ import type { AppDatabase } from '../db.js';
 import { activeTasks } from '../services/activeTasks.js';
 import type { AutomationManager } from '../services/automation.js';
 import { getCurrentVersion } from '../services/version.js';
+import { runEnvironmentChecks } from '../services/envCheck.js';
 
 const SAMPLE_META: TrackMetadata = {
   title: '爱在西元前',
@@ -139,5 +140,10 @@ export function registerSettingsRoutes(
 
   app.get('/api/version', async () => {
     return { version: getCurrentVersion() };
+  });
+
+  app.get('/api/environment', async () => {
+    const environment = await runEnvironmentChecks();
+    return { environment };
   });
 }

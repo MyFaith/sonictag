@@ -298,6 +298,13 @@ test('version utility and /api/version endpoint', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/version' });
     assert.equal(res.statusCode, 200);
     assert.equal(res.json().version, getCurrentVersion());
+
+    const envRes = await app.inject({ method: 'GET', url: '/api/environment' });
+    assert.equal(envRes.statusCode, 200);
+    const env = envRes.json().environment;
+    assert.ok(Array.isArray(env.checks));
+    assert.ok(env.checks.some((c: { id: string }) => c.id === 'ffmpeg'));
+    assert.ok(env.checks.some((c: { id: string; status: string }) => c.id === 'sqlite' && c.status === 'ok'));
   } finally {
     await app.close();
     await fs.rm(tmpRoot, { recursive: true, force: true });
