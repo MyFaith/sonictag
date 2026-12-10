@@ -55,14 +55,14 @@ async function checkFfmpeg(): Promise<EnvCheckItem> {
         status: 'ok',
         version,
         path: resolvedPath,
-        description: '音视频处理与无损重封装核心工具',
+        description: '音频无损分轨与标签写入工具',
         features: [
           '单文件整轨 CUE 专辑无损分轨整理',
-          'FLAC / M4A / OGG / OPUS / WAV 音频内嵌标签写入（Embedded 模式）',
+          'FLAC / M4A / OGG / OPUS / WAV 音频内嵌标签写入',
         ],
         unavailableImpact: [
-          '「整理与写入」中的「写入音乐文件内部（Embedded）」模式将被置灰不可开启',
-          '单文件整轨 CUE 曲目的「整理」分轨按钮将被置灰禁用',
+          '无法开启「写入音乐文件内部」模式，仅可使用外置文件模式',
+          '无法对单文件整轨 CUE 专辑进行分轨整理',
         ],
         detail: '已就绪，相关功能均可正常使用',
       };
@@ -79,16 +79,16 @@ async function checkFfmpeg(): Promise<EnvCheckItem> {
     status: 'warn',
     version: null,
     path: null,
-    description: '音视频处理与无损重封装核心工具',
+    description: '音频无损分轨与标签写入工具',
     features: [
       '单文件整轨 CUE 专辑无损分轨整理',
-      'FLAC / M4A / OGG / OPUS / WAV 音频内嵌标签写入（Embedded 模式）',
+      'FLAC / M4A / OGG / OPUS / WAV 音频内嵌标签写入',
     ],
     unavailableImpact: [
-      '「整理与写入」中的「写入音乐文件内部（Embedded）」模式已置灰不可开启（仅可使用外置 Sidecar 模式）',
-      '单文件整轨 CUE 曲目的「整理」分轨功能已置灰禁用（普通单曲整理不受影响）',
+      '无法开启「写入音乐文件内部」模式，仅可使用外置文件模式',
+      '无法对单文件整轨 CUE 专辑进行分轨整理（普通单曲整理不受影响）',
     ],
-    detail: '未检测到 ffmpeg，上述依赖功能已自动置灰禁用；安装后点击「重新检测」即可启用',
+    detail: '未检测到 FFmpeg，以下功能暂时无法使用；安装后点击「重新检测」即可恢复',
   };
 }
 

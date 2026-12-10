@@ -110,7 +110,7 @@ const settingSectionMeta: Record<
   },
   automation: {
     label: '自动化',
-    desc: '自动检测新曲入库，按规则串联自动刮削与自动整理流水线',
+    desc: '自动检测新曲入库，按规则自动完成刮削与整理',
     icon: Bot,
   },
 };
@@ -274,8 +274,8 @@ const autoScanModes: Array<{
 }> = [
   {
     id: 'both',
-    title: '实时监听 + 定时兜底',
-    desc: '推荐：目录有新文件即触发，同时按周期兜底防漏检',
+    title: '实时监听 + 定时复查',
+    desc: '推荐：目录有新文件即触发，同时定期扫描防止遗漏',
   },
   {
     id: 'watch',
@@ -318,7 +318,7 @@ const organizeModes: Array<{
   {
     id: 'hardlink',
     title: '硬链接（Hardlink）',
-    subtitle: '零额外磁盘空间，与源文件共享同一 inode 数据块（需同分区）',
+    subtitle: '零额外磁盘空间，与源文件共用同一份磁盘数据（需在同一磁盘分区）',
     icon: Link2,
     tag: '零空间 · 同分区',
   },
@@ -336,13 +336,13 @@ const metadataWriteModes: Array<{
   {
     id: 'sidecar',
     title: '外置文件刮削（Sidecar）',
-    subtitle: '不修改音频文件任何字节，在整理目录生成 .nfo 元数据、.lrc 歌词与 cover.jpg 封面',
+    subtitle: '完全不改动音频文件本身，在整理目录生成 .nfo 元数据、.lrc 歌词与 cover.jpg 封面',
     badge: 'PT 做种 100% 安全',
     icon: FileCode2,
     pros: [
-      '与硬链接模式完美兼容，绝不破坏 PT 客户端 Hash 校验与做种',
-      '原音频零改动、零重封装风险，完整保留母带/无损文件原始指纹',
-      '整理速度极快，几乎无额外磁盘写入与 CPU 编解码开销',
+      '与硬链接模式完美兼容，绝不破坏 PT 客户端校验与做种',
+      '不改动原始音频，完整保留母带/无损音质',
+      '整理速度极快，几乎不占用额外磁盘读写与 CPU 资源',
     ],
     cons: [
       '依赖音乐服务器或播放器支持外挂文件（如 Navidrome / Jellyfin / Emby / Plex / Kodi）',
@@ -361,9 +361,9 @@ const metadataWriteModes: Array<{
       '整理目录干净整洁，不生成额外的 .nfo / .lrc / cover.jpg 外置文件',
     ],
     cons: [
-      '与硬链接 + PT 做种冲突：修改音频字节会导致源文件 Hash 变化、破坏 PT 做种',
-      '如需兼顾 PT 保种与内嵌标签，必须搭配「复制（CoW Reflink）」模式使用',
-      'FLAC / M4A 等格式内嵌写入会带来少量磁盘 I/O 开销（需系统具备 ffmpeg）',
+      '与硬链接 + PT 做种冲突：修改音频内容会导致 PT 校验失败、破坏做种',
+      '如需兼顾 PT 保种与内嵌标签，请搭配「复制（快速克隆）」模式使用',
+      'FLAC / M4A 等格式内嵌写入会占用少量磁盘读写（需安装 FFmpeg）',
     ],
   },
 ];
@@ -669,11 +669,11 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
           @click="form.copyUseReflink = !form.copyUseReflink"
         >
           <span class="text-xs text-slate-700 dark:text-slate-200">
-            优先尝试 Copy-on-Write 克隆（APFS / Btrfs / XFS 零额外空间，写入标签时自动写时复制不影响 PT 做种）
+            优先尝试快速克隆复制（支持 APFS / Btrfs / XFS，不额外占用空间，写入标签时不影响 PT 做种）
           </span>
           <CustomCheckbox
             v-model="form.copyUseReflink"
-            aria-label="优先尝试 Copy-on-Write 克隆"
+            aria-label="优先尝试快速克隆复制"
             @click.stop
           />
         </div>
@@ -969,7 +969,7 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
           id="discogsToken"
           v-model="form.discogsToken"
           type="password"
-          placeholder="留空也可使用公共限频接口"
+          placeholder="留空也可使用公共接口（有频率限制）"
           class="font-mono-code h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 placeholder:text-slate-400 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white dark:placeholder:text-slate-500"
         />
       </div>
@@ -997,7 +997,7 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
             <div>
               <div class="flex flex-wrap items-center gap-2">
                 <h3 class="text-base font-semibold text-slate-900 dark:text-white">
-                  自动化流水线
+                  自动化任务
                 </h3>
                 <span
                   :class="[
@@ -1348,7 +1348,7 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
                 class="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm tabular-nums text-slate-900 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white"
               />
               <span class="mt-1 block text-[11px] text-slate-400">
-                控制单次任务向音乐平台发起的请求量，防止大批量导入时触发限频
+                控制单次任务向音乐平台发起的请求量，避免短时间请求过多被音乐平台限制
               </span>
             </label>
 

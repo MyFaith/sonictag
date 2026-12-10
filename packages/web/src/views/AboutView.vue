@@ -96,7 +96,7 @@ onMounted(() => {
         </div>
 
         <p class="relative mt-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-          SonicTag 致力于解决本地高解析度无损曲库标签杂乱、封面与歌词缺失、目录结构不规范以及 PT 做种目录无法直接修改源文件等痛点。通过增量扫描、多源聚合刮削、PT 安全硬链接整理与可精细配置的自动化流水线，让每一张专辑都井井有条。
+          SonicTag 致力于解决本地高解析度无损曲库标签杂乱、封面与歌词缺失、目录结构不规范以及 PT 做种目录无法直接修改源文件等痛点。通过增量扫描、多源聚合刮削、PT 安全硬链接整理与灵活的自动化流程，让每一张专辑都井井有条。
         </p>
       </section>
 
@@ -263,7 +263,7 @@ onMounted(() => {
                       : 'text-amber-800 dark:text-amber-300',
                   ]"
                 >
-                  {{ item.status === 'ok' ? '未安装时的功能限制说明' : '当前已置灰不可用的功能' }}
+                  {{ item.status === 'ok' ? '未安装时的功能限制说明' : '当前不可用的功能' }}
                 </p>
                 <ul class="mt-1.5 space-y-1">
                   <li
@@ -326,7 +326,7 @@ onMounted(() => {
             </h4>
           </div>
           <p class="mt-2.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            硬链接模式零字节修改源文件，元数据以 Sidecar（.nfo / .lrc / cover.jpg）外置输出，100% 保护 PT 校验与做种；复制/移动模式支持内嵌写入音频标签，并支持一键撤销整理。
+            硬链接模式完全不改动源文件，元数据以外置文件（.nfo / .lrc / cover.jpg）形式保存，100% 保护 PT 校验与做种；复制/移动模式支持内嵌写入音频标签，并支持一键撤销整理。
           </p>
         </div>
 
@@ -358,11 +358,11 @@ onMounted(() => {
               <Bot class="h-4.5 w-4.5" />
             </div>
             <h4 class="text-sm font-semibold text-slate-900 dark:text-white">
-              精细化自动化流水线
+              精细化自动化流程
             </h4>
           </div>
           <p class="mt-2.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            支持独立开关控制自动监听新曲入库、自动刮削与自动整理，可灵活配置写入防抖、匹配度门槛及封面/歌词校验条件，全程记录逐曲任务日志。
+            支持独立开关控制自动监听新曲入库、自动刮削与自动整理，可灵活配置新文件等待时间、匹配度门槛及封面/歌词条件，全程记录逐曲任务日志。
           </p>
         </div>
       </section>
@@ -406,7 +406,7 @@ onMounted(() => {
           >
             <dt class="text-[11px] text-slate-400 dark:text-slate-500">数据存储</dt>
             <dd class="mt-0.5 text-xs font-medium text-slate-800 dark:text-slate-200">
-              内置 SQLite（node:sqlite）
+              内置 SQLite
             </dd>
           </div>
         </dl>
