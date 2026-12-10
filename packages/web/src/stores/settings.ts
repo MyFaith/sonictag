@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import {
   DEFAULT_AUTOMATION_SETTINGS,
   DEFAULT_PATH_TEMPLATE,
@@ -64,6 +64,11 @@ export const useSettingsStore = defineStore('settings', () => {
   const loaded = ref(false);
   const saving = ref(false);
   const runningAutomation = ref(false);
+
+  // Defaults to true until initial check resolves to avoid false-disabled flicker
+  const hasFfmpeg = computed(() =>
+    environmentInfo.value ? environmentInfo.value.capabilities.ffmpeg : true
+  );
 
   async function fetchSettings() {
     const res = await api.getSettings();
@@ -135,6 +140,7 @@ export const useSettingsStore = defineStore('settings', () => {
     appVersion,
     environmentInfo,
     checkingEnvironment,
+    hasFfmpeg,
     loaded,
     saving,
     runningAutomation,

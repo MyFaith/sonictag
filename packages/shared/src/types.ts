@@ -325,6 +325,10 @@ export interface EnvCheckItem {
   version: string | null;
   path?: string | null;
   description: string;
+  /** Project features powered by this tool */
+  features: string[];
+  /** Features that will be disabled / unavailable when not installed */
+  unavailableImpact: string[];
   detail?: string;
 }
 
@@ -333,5 +337,8 @@ export interface EnvironmentInfo {
   platform: string;
   arch: string;
   nodeVersion: string;
+  capabilities: {
+    ffmpeg: boolean;
+  };
   checks: EnvCheckItem[];
 }

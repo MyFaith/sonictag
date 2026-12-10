@@ -376,8 +376,12 @@ function selectOrganizeMode(mode: OrganizeMode) {
   }
 }
 
+function isEmbeddedDisabled(): boolean {
+  return form.organizeMode === 'hardlink' || !settingsStore.hasFfmpeg;
+}
+
 function selectMetadataWriteMode(mode: MetadataWriteMode) {
-  if (mode === 'embedded' && form.organizeMode === 'hardlink') {
+  if (mode === 'embedded' && isEmbeddedDisabled()) {
     return;
   }
   form.metadataWriteMode = mode;
@@ -566,10 +570,10 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
             v-for="item in metadataWriteModes"
             :key="item.id"
             type="button"
-            :disabled="item.id === 'embedded' && form.organizeMode === 'hardlink'"
+            :disabled="item.id === 'embedded' && isEmbeddedDisabled()"
             :class="[
               'flex flex-col rounded-xl border p-4 text-left transition-all duration-150',
-              item.id === 'embedded' && form.organizeMode === 'hardlink'
+              item.id === 'embedded' && isEmbeddedDisabled()
                 ? 'cursor-not-allowed border-slate-200 bg-slate-100/80 opacity-55 dark:border-white/[0.06] dark:bg-[#0F172A]/40'
                 : form.metadataWriteMode === item.id
                   ? 'cursor-pointer border-[#DB2777] bg-pink-50/70 ring-1 ring-inset ring-[#DB2777]/35 dark:border-[#EC4899] dark:bg-[#EC4899]/10 dark:ring-[#EC4899]/40'
@@ -585,7 +589,14 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
                 </span>
               </div>
               <span
-                v-if="item.id === 'embedded' && form.organizeMode === 'hardlink'"
+                v-if="item.id === 'embedded' && !settingsStore.hasFfmpeg"
+                class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+              >
+                <Lock class="h-3 w-3" />
+                需安装 FFmpeg
+              </span>
+              <span
+                v-else-if="item.id === 'embedded' && form.organizeMode === 'hardlink'"
                 class="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-white/[0.1] dark:text-slate-300"
               >
                 <Lock class="h-3 w-3" />

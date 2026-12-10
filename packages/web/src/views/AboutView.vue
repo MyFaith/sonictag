@@ -161,70 +161,132 @@ onMounted(() => {
           <div
             v-for="item in settingsStore.environmentInfo.checks"
             :key="item.id"
-            class="flex flex-col gap-2 bg-slate-50/40 px-4 py-3 transition-colors hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between dark:bg-[#0F172A]/40 dark:hover:bg-[#0F172A]/80"
+            class="space-y-3 bg-slate-50/40 px-4 py-4 dark:bg-[#0F172A]/40"
           >
-            <div class="flex min-w-0 items-start gap-3">
-              <CheckCircle2
-                v-if="item.status === 'ok'"
-                class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
-              />
-              <AlertTriangle
-                v-else-if="item.status === 'warn'"
-                class="mt-0.5 h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400"
-              />
-              <XCircle
-                v-else
-                class="mt-0.5 h-4 w-4 shrink-0 text-red-500 dark:text-red-400"
-              />
+            <!-- Top Row: Status + Name + Version -->
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div class="flex min-w-0 items-start gap-3">
+                <CheckCircle2
+                  v-if="item.status === 'ok'"
+                  class="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400"
+                />
+                <AlertTriangle
+                  v-else-if="item.status === 'warn'"
+                  class="mt-0.5 h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400"
+                />
+                <XCircle
+                  v-else
+                  class="mt-0.5 h-4 w-4 shrink-0 text-red-500 dark:text-red-400"
+                />
 
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="text-xs font-semibold text-slate-900 dark:text-white">
-                    {{ item.name }}
-                  </span>
-                  <span
-                    :class="[
-                      'rounded px-1.5 py-0.5 text-[10px] font-medium',
-                      item.required
-                        ? 'bg-slate-200/80 text-slate-600 dark:bg-white/[0.08] dark:text-slate-300'
-                        : 'bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300',
-                    ]"
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-sm font-semibold text-slate-900 dark:text-white">
+                      {{ item.name }}
+                    </span>
+                    <span
+                      :class="[
+                        'rounded px-1.5 py-0.5 text-[10px] font-medium',
+                        item.required
+                          ? 'bg-slate-200/80 text-slate-600 dark:bg-white/[0.08] dark:text-slate-300'
+                          : 'bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-300',
+                      ]"
+                    >
+                      {{ item.required ? '必需' : '可选扩展' }}
+                    </span>
+                  </div>
+                  <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {{ item.description }}
+                  </p>
+                  <p
+                    v-if="item.path"
+                    class="font-mono-code mt-1 truncate text-[11px] text-slate-400 dark:text-slate-500"
+                    :title="item.path"
                   >
-                    {{ item.required ? '必需' : '可选' }}
-                  </span>
+                    路径：{{ item.path }}
+                  </p>
                 </div>
-                <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  {{ item.description }}
-                </p>
-                <p
-                  v-if="item.path"
-                  class="font-mono-code mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500"
-                  :title="item.path"
+              </div>
+
+              <div class="flex shrink-0 items-center gap-2 pl-7 sm:pl-0">
+                <span
+                  v-if="item.version"
+                  class="font-mono-code rounded-md border border-emerald-200/80 bg-emerald-50/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
                 >
-                  路径：{{ item.path }}
-                </p>
-                <p
-                  v-else-if="item.detail && item.status !== 'ok'"
-                  class="mt-0.5 text-[11px] text-amber-600 dark:text-amber-400"
+                  v{{ item.version.replace(/^v/i, '') }}
+                </span>
+                <span
+                  v-else
+                  class="rounded-md bg-amber-50 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30"
                 >
-                  {{ item.detail }}
-                </p>
+                  未安装
+                </span>
               </div>
             </div>
 
-            <div class="flex shrink-0 items-center gap-2 pl-7 sm:pl-0">
-              <span
-                v-if="item.version"
-                class="font-mono-code rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:border-white/[0.1] dark:bg-[#192134] dark:text-slate-200"
+            <!-- Feature Mapping & Unavailable Impact -->
+            <div class="grid gap-3 pl-7 sm:grid-cols-2">
+              <div
+                class="rounded-lg border border-slate-200/80 bg-white/80 p-3 dark:border-white/[0.07] dark:bg-[#192134]/70"
               >
-                {{ item.version }}
-              </span>
-              <span
-                v-else
-                class="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                <p class="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                  对应项目功能
+                </p>
+                <ul class="mt-1.5 space-y-1">
+                  <li
+                    v-for="(feat, idx) in item.features"
+                    :key="idx"
+                    class="flex items-start gap-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300"
+                  >
+                    <span
+                      class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                      aria-hidden="true"
+                    />
+                    <span>{{ feat }}</span>
+                  </li>
+                </ul>
+              </div>
+
+              <div
+                :class="[
+                  'rounded-lg border p-3',
+                  item.status === 'ok'
+                    ? 'border-slate-200/80 bg-white/80 dark:border-white/[0.07] dark:bg-[#192134]/70'
+                    : 'border-amber-200 bg-amber-50/70 dark:border-amber-500/30 dark:bg-amber-500/10',
+                ]"
               >
-                未安装
-              </span>
+                <p
+                  :class="[
+                    'text-[11px] font-semibold',
+                    item.status === 'ok'
+                      ? 'text-slate-700 dark:text-slate-200'
+                      : 'text-amber-800 dark:text-amber-300',
+                  ]"
+                >
+                  {{ item.status === 'ok' ? '未安装时的功能限制说明' : '当前已置灰不可用的功能' }}
+                </p>
+                <ul class="mt-1.5 space-y-1">
+                  <li
+                    v-for="(impact, idx) in item.unavailableImpact"
+                    :key="idx"
+                    :class="[
+                      'flex items-start gap-1.5 text-xs leading-relaxed',
+                      item.status === 'ok'
+                        ? 'text-slate-500 dark:text-slate-400'
+                        : 'text-amber-800 dark:text-amber-200',
+                    ]"
+                  >
+                    <span
+                      :class="[
+                        'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
+                        item.status === 'ok' ? 'bg-slate-400' : 'bg-amber-500',
+                      ]"
+                      aria-hidden="true"
+                    />
+                    <span>{{ impact }}</span>
+                  </li>
+                </ul>
+              </div>
             </div>
           </div>
         </div>

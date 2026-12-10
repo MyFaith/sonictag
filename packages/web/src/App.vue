@@ -95,6 +95,7 @@ onMounted(async () => {
   await Promise.all([
     settingsStore.fetchSettings(),
     settingsStore.fetchVersion(),
+    settingsStore.fetchEnvironment(),
     library.fetchTracks(),
   ]);
   library.connectEvents();

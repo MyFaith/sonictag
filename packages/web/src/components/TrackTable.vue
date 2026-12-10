@@ -751,13 +751,25 @@ function statusBadge(status: TrackRecord['status']) {
                   confirm-text="立即整理"
                   variant="info"
                   placement="bottom-end"
-                  :disabled="library.isTrackBusy(track.id)"
+                  :disabled="
+                    library.isTrackBusy(track.id) ||
+                    (Boolean(track.originalMeta.cue) && !settingsStore.hasFfmpeg)
+                  "
                   @confirm="library.organizeOne(track.id)"
                 >
                   <button
                     type="button"
-                    :title="library.isTrackOrganizing(track.id) ? '正在整理中...' : '整理此曲目'"
-                    :disabled="library.isTrackBusy(track.id)"
+                    :title="
+                      Boolean(track.originalMeta.cue) && !settingsStore.hasFfmpeg
+                        ? '未检测到 FFmpeg，单文件整轨 CUE 分轨整理功能不可用'
+                        : library.isTrackOrganizing(track.id)
+                          ? '正在整理中...'
+                          : '整理此曲目'
+                    "
+                    :disabled="
+                      library.isTrackBusy(track.id) ||
+                      (Boolean(track.originalMeta.cue) && !settingsStore.hasFfmpeg)
+                    "
                     class="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 text-xs font-medium text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-blue-300 dark:hover:border-[#2563EB]/50 dark:hover:bg-[#2563EB]/20"
                   >
                     <Loader2

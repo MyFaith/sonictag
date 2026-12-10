@@ -477,9 +477,17 @@ function formatBytes(bytes: number): string {
           v-else
           type="button"
           :title="
-            track.status === 'pending_scrape' ? '未刮削，请先刮削后再整理' : '确认并立即整理'
+            Boolean(track.originalMeta.cue) && !settingsStore.hasFfmpeg
+              ? '未检测到 FFmpeg，单文件整轨 CUE 分轨整理功能不可用'
+              : track.status === 'pending_scrape'
+                ? '未刮削，请先刮削后再整理'
+                : '确认并立即整理'
           "
-          :disabled="library.isTrackBusy(track.id) || track.status === 'pending_scrape'"
+          :disabled="
+            library.isTrackBusy(track.id) ||
+            track.status === 'pending_scrape' ||
+            (Boolean(track.originalMeta.cue) && !settingsStore.hasFfmpeg)
+          "
           class="flex h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#2563EB] text-sm font-medium text-white transition-colors hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-[#3B82F6]"
           @click="openActionModal('organize')"
         >
