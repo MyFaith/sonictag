@@ -1,6 +1,6 @@
 services:
   sonictag:
-    image: ${DOCKERHUB_USERNAME:-yourname}/sonictag:latest
+    image: myfaith/sonictag:latest
     container_name: sonictag
     restart: unless-stopped
     ports:
@@ -12,6 +12,5 @@ services:
     volumes:
       # 持久化数据库与登录配置（升级镜像不丢数据）
       - ./data:/data
-      # 源音乐目录与整理目录（如需硬链接保种，建议挂载在同一父卷下，例如统一挂载 /media）
-      - /path/to/music/source:/music/source
-      - /path/to/music/target:/music/target
+      # 统一挂载媒体父目录，保证源目录与整理目录同分区以支持硬链接保种
+      - /path/to/media:/media

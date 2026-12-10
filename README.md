@@ -43,7 +43,7 @@
 ```yaml
 services:
   sonictag:
-    image: <你的DockerHub用户名>/sonictag:latest
+    image: myfaith/sonictag:latest
     container_name: sonictag
     restart: unless-stopped
     ports:
@@ -54,9 +54,8 @@ services:
       - SONICTAG_DB_PATH=/data/sonictag.db
     volumes:
       - ./data:/data
-      # 如需使用硬链接模式（PT 保种），请确保源目录与整理目录位于同一挂载卷下，例如统一挂载 /media
-      - /path/to/music/source:/music/source
-      - /path/to/music/target:/music/target
+      # 统一挂载媒体父目录，保证源目录与整理目录同分区以支持硬链接保种
+      - /path/to/media:/media
 ```
 
 启动服务：
@@ -75,9 +74,8 @@ docker run -d \
   -e TZ=Asia/Shanghai \
   -e SONICTAG_DB_PATH=/data/sonictag.db \
   -v $(pwd)/data:/data \
-  -v /path/to/music/source:/music/source \
-  -v /path/to/music/target:/music/target \
-  <你的DockerHub用户名>/sonictag:latest
+  -v /path/to/media:/media \
+  myfaith/sonictag:latest
 ```
 
 启动后访问 `http://<服务器IP>:3840` 即可。
