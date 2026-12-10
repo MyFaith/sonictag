@@ -5,6 +5,7 @@ export type SettingsSection =
   | 'organize'
   | 'naming'
   | 'scrapers'
+  | 'ai'
   | 'automation'
   | 'security';
 </script>
@@ -29,6 +30,7 @@ import {
   FileText,
   Sparkles,
   Bot,
+  Cpu,
   ShieldCheck,
   Info,
 } from 'lucide-vue-next';
@@ -181,6 +183,13 @@ const navGroups: NavGroup[] = [
         settingsSection: 'scrapers',
         label: '刮削配置',
         icon: Sparkles,
+      },
+      {
+        key: 'settings:ai',
+        tab: 'settings',
+        settingsSection: 'ai',
+        label: 'AI 配置',
+        icon: Cpu,
       },
       {
         key: 'settings:automation',

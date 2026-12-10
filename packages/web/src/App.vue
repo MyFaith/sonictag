@@ -19,6 +19,7 @@ const VALID_SETTINGS_SECTIONS: SettingsSection[] = [
   'organize',
   'naming',
   'scrapers',
+  'ai',
   'automation',
   'security',
 ];

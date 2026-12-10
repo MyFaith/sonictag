@@ -3,9 +3,11 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  DEFAULT_AI_SETTINGS,
   DEFAULT_AUTOMATION_SETTINGS,
   DEFAULT_PATH_TEMPLATE,
   DEFAULT_SOURCE_PRIORITY,
+  type AiSettings,
   type AppSettings,
   type AutomationSettings,
   type LibraryStats,
@@ -48,6 +50,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   preferSameAlbumSource: true,
   convertTraditionalToSimplified: true,
   discogsToken: '',
+  ai: { ...DEFAULT_AI_SETTINGS },
   automation: {
     ...DEFAULT_AUTOMATION_SETTINGS,
     autoScan: { ...DEFAULT_AUTOMATION_SETTINGS.autoScan },
@@ -55,6 +58,27 @@ const DEFAULT_SETTINGS: AppSettings = {
     autoOrganize: { ...DEFAULT_AUTOMATION_SETTINGS.autoOrganize },
   },
 };
+
+function normalizeAiSettings(
+  base: AiSettings,
+  patch?: Partial<AiSettings>
+): AiSettings {
+  const apiType =
+    patch?.apiType === 'anthropic' ||
+    patch?.apiType === 'openai-responses' ||
+    patch?.apiType === 'openai'
+      ? patch.apiType
+      : base.apiType;
+  const mode = patch?.mode === 'always' || patch?.mode === 'fallback' ? patch.mode : base.mode;
+  return {
+    enabled: patch?.enabled ?? base.enabled,
+    apiType,
+    baseUrl: (patch?.baseUrl ?? base.baseUrl).trim(),
+    apiKey: (patch?.apiKey ?? base.apiKey).trim(),
+    model: (patch?.model ?? base.model).trim(),
+    mode,
+  };
+}
 
 function normalizeAutomation(
   base: AutomationSettings,
@@ -275,6 +299,7 @@ export class AppDatabase {
           Array.isArray(parsed.enabledSources) && parsed.enabledSources.length > 0
             ? parsed.enabledSources
             : [...DEFAULT_SOURCE_PRIORITY],
+        ai: normalizeAiSettings(DEFAULT_AI_SETTINGS, parsed.ai),
         automation: normalizeAutomation(DEFAULT_SETTINGS.automation, parsed.automation),
       };
     } catch {
@@ -287,6 +312,7 @@ export class AppDatabase {
     const merged: AppSettings = {
       ...current,
       ...partial,
+      ai: normalizeAiSettings(current.ai, partial.ai),
       automation: normalizeAutomation(current.automation, partial.automation),
     };
     if (!merged.pathTemplate?.trim()) {

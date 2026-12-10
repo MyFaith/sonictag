@@ -182,6 +182,27 @@ export interface AutomationRuntimeStatus {
   nextScheduledAt: string | null;
 }
 
+export type AiApiType = 'openai' | 'anthropic' | 'openai-responses';
+export type AiAssistMode = 'fallback' | 'always';
+
+export interface AiSettings {
+  enabled: boolean;
+  apiType: AiApiType;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  mode: AiAssistMode;
+}
+
+export const DEFAULT_AI_SETTINGS: AiSettings = {
+  enabled: false,
+  apiType: 'openai',
+  baseUrl: 'https://api.openai.com/v1',
+  apiKey: '',
+  model: 'gpt-4o-mini',
+  mode: 'fallback',
+};
+
 export interface AppSettings {
   sourceDir: string;
   targetDir: string;
@@ -225,6 +246,8 @@ export interface AppSettings {
   convertTraditionalToSimplified: boolean;
   /** Optional Discogs personal access token for higher rate limits */
   discogsToken: string;
+  /** Optional AI assistant settings for normalizing/translating track queries before scraping */
+  ai: AiSettings;
   /** Automation pipeline settings (auto-scan, auto-scrape, auto-organize) */
   automation: AutomationSettings;
 }

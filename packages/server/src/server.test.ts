@@ -16,6 +16,7 @@ import {
   inferArtistFromRelativePath,
 } from './services/scraper/manager.js';
 import { alignAlbumToLocalTracks } from './services/scraper/albumSearch.js';
+import { resolveAiEndpoint } from './services/ai.js';
 import { getCurrentVersion } from './services/version.js';
 
 function sha256(buf: Buffer): string {
@@ -589,4 +590,27 @@ test('alignAlbumToLocalTracks aligns English-titled tracks to Chinese album by t
   assert.equal(aligned.matches.get('t1')?.title, '千载不变');
   assert.equal(aligned.matches.get('t2')?.title, '幻影');
   assert.equal(aligned.matches.get('t3')?.title, '正能量');
+});
+
+test('resolveAiEndpoint handles base URLs and full endpoint URLs for all 3 API types', () => {
+  assert.equal(
+    resolveAiEndpoint('https://api.openai.com/v1', 'openai'),
+    'https://api.openai.com/v1/chat/completions'
+  );
+  assert.equal(
+    resolveAiEndpoint('https://api.deepseek.com/', 'openai'),
+    'https://api.deepseek.com/v1/chat/completions'
+  );
+  assert.equal(
+    resolveAiEndpoint('https://custom.proxy/v1/chat/completions', 'openai'),
+    'https://custom.proxy/v1/chat/completions'
+  );
+  assert.equal(
+    resolveAiEndpoint('https://api.anthropic.com', 'anthropic'),
+    'https://api.anthropic.com/v1/messages'
+  );
+  assert.equal(
+    resolveAiEndpoint('https://api.openai.com/v1', 'openai-responses'),
+    'https://api.openai.com/v1/responses'
+  );
 });

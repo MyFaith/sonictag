@@ -20,6 +20,7 @@ import {
 } from './base.js';
 import { resolveDynamicArtistAliases } from './artistAlias.js';
 import { findBestAlbumTracklistMatch } from './albumSearch.js';
+import { resolveTracksWithAi } from '../ai.js';
 import { neteaseScraper } from './netease.js';
 import { qqScraper } from './qq.js';
 import { kugouScraper } from './kugou.js';
@@ -386,6 +387,28 @@ export async function scrapeSingleTrack(
     const triedSources: TaskLogSourceAttempt[] = [];
     const errors: string[] = [];
 
+    // If single-track AI 'always' mode is enabled, resolve query via AI first
+    if (
+      !options.partOfBatch &&
+      !hasOverride &&
+      settings.ai?.enabled &&
+      settings.ai.mode === 'always' &&
+      settings.ai.apiKey
+    ) {
+      const folderHint = path.posix.dirname(track.relativePath.replace(/\\/g, '/'));
+      const aiRes = await resolveTracksWithAi(
+        settings.ai,
+        [track],
+        folderHint === '.' ? undefined : folderHint
+      );
+      const hint = aiRes?.tracks[0];
+      if (hint) {
+        query.title = hint.title || query.title;
+        if (hint.artist) query.artist = hint.artist;
+        if (hint.album) query.album = hint.album;
+      }
+    }
+
     const appendScoredResults = (
       sourceId: ScraperSourceId,
       results: ScrapeCandidate[]
@@ -500,6 +523,45 @@ export async function scrapeSingleTrack(
           }
         } catch {
           // Best-effort fallback; ignore transient errors
+        }
+      }
+    }
+
+    // AI fallback for single-track scraping when normal search failed or scored low
+    if (
+      !options.partOfBatch &&
+      !hasOverride &&
+      settings.ai?.enabled &&
+      settings.ai.mode === 'fallback' &&
+      settings.ai.apiKey &&
+      !allCandidates.some((c) => c.score >= 75)
+    ) {
+      const folderHint = path.posix.dirname(track.relativePath.replace(/\\/g, '/'));
+      const aiRes = await resolveTracksWithAi(
+        settings.ai,
+        [track],
+        folderHint === '.' ? undefined : folderHint
+      );
+      const hint = aiRes?.tracks[0];
+      if (hint) {
+        const aiQuery: ScrapeQuery = {
+          title: hint.title,
+          artist: hint.artist || query.artist,
+          album: hint.album || query.album,
+          duration: query.duration,
+          searchWithAlbum: Boolean(hint.album || query.album),
+        };
+        for (const sourceId of sources.slice(0, 3)) {
+          const provider = PROVIDERS[sourceId];
+          if (!provider) continue;
+          try {
+            const results = await provider.search(aiQuery, {
+              discogsToken: settings.discogsToken,
+            });
+            appendScoredResults(sourceId, results);
+          } catch {
+            // Best-effort AI fallback
+          }
         }
       }
     }
@@ -820,14 +882,49 @@ export async function scrapeBatchTracks(
   let succeeded = 0;
   let failed = 0;
   const scrapedTracks: TrackRecord[] = [];
+  const batchSettings = db.getSettings();
+  const aiPreHints = new Map<string, { title: string; artist?: string; album?: string }>();
 
   try {
+    // If AI 'always' mode is enabled, resolve each folder group once before per-track scraping
+    if (batchSettings.ai?.enabled && batchSettings.ai.mode === 'always' && batchSettings.ai.apiKey) {
+      const preGroups = new Map<string, TrackRecord[]>();
+      for (const t of targets) {
+        const key = getBatchAlbumGroupKey(t);
+        const list = preGroups.get(key) || [];
+        list.push(t);
+        preGroups.set(key, list);
+      }
+      for (const groupTracks of preGroups.values()) {
+        const dir = path.posix.dirname(groupTracks[0].relativePath.replace(/\\/g, '/'));
+        const aiRes = await resolveTracksWithAi(
+          batchSettings.ai,
+          groupTracks,
+          dir === '.' ? undefined : dir
+        );
+        if (aiRes) {
+          for (const item of aiRes.tracks) {
+            const target = groupTracks[item.index];
+            if (target) {
+              aiPreHints.set(target.id, {
+                title: item.title,
+                artist: item.artist || aiRes.artist,
+                album: item.album || aiRes.album,
+              });
+            }
+          }
+        }
+      }
+    }
+
     for (let i = 0; i < targets.length; i++) {
       const track = targets[i];
       try {
+        const preHint = aiPreHints.get(track.id);
         const updated = await scrapeSingleTrack(db, track.id, {
           partOfBatch: true,
           parentTaskId: task.id,
+          queryOverride: preHint,
         });
         if (updated.matchedSource) {
           succeeded++;
@@ -877,7 +974,6 @@ export async function scrapeBatchTracks(
       allGroups.set(key, list);
     }
 
-    const batchSettings = db.getSettings();
     const wholeAlbumAlignedGroups = new Set<string>();
 
     for (const [groupKey, groupTracks] of allGroups.entries()) {
@@ -900,17 +996,21 @@ export async function scrapeBatchTracks(
         expectedArtists.push(...aliases);
       }
 
-      const cleanMatchedCount = groupTracks.filter((t) => {
+      const isCleanTrackMatch = (t: TrackRecord, albumName: string, artists: string[]): boolean => {
         if (!t.matchedSource || !t.scrapedMeta?.album) return false;
-        if (!isAlbumMatch(expectedAlbum, t.scrapedMeta.album)) return false;
-        if (expectedArtists.length > 0 && t.scrapedMeta.artist) {
+        if (!isAlbumMatch(albumName, t.scrapedMeta.album)) return false;
+        if (artists.length > 0 && t.scrapedMeta.artist) {
           const artSim = Math.max(
-            ...expectedArtists.map((a) => tokenSimilarity(a, t.scrapedMeta!.artist))
+            ...artists.map((a) => tokenSimilarity(a, t.scrapedMeta!.artist))
           );
           if (artSim < 0.4) return false;
         }
         return true;
-      }).length;
+      };
+
+      const cleanMatchedCount = groupTracks.filter((t) =>
+        isCleanTrackMatch(t, expectedAlbum, expectedArtists)
+      ).length;
 
       // If less than 60% of tracks cleanly matched the expected artist+album
       // (e.g. English-translated SACD tags on a Chinese album), try whole-album tracklist alignment.
@@ -942,6 +1042,49 @@ export async function scrapeBatchTracks(
             if (wasFailed) {
               succeeded++;
               failed = Math.max(0, failed - 1);
+            }
+          }
+          continue;
+        }
+      }
+
+      // AI fallback for batch group if enabled and tracks are still unmatched or mismatched
+      if (
+        batchSettings.ai?.enabled &&
+        batchSettings.ai.mode === 'fallback' &&
+        batchSettings.ai.apiKey
+      ) {
+        const refreshedGroup = groupTracks.map((t) => db.getTrackById(t.id) || t);
+        const remainingNeedFix = refreshedGroup.filter(
+          (t) => !isCleanTrackMatch(t, expectedAlbum, expectedArtists)
+        );
+        if (remainingNeedFix.length > 0) {
+          const dir = path.posix.dirname(first.relativePath.replace(/\\/g, '/'));
+          const aiRes = await resolveTracksWithAi(
+            batchSettings.ai,
+            refreshedGroup,
+            dir === '.' ? undefined : dir
+          );
+          if (aiRes) {
+            for (const item of aiRes.tracks) {
+              const target = refreshedGroup[item.index];
+              if (!target) continue;
+              if (isCleanTrackMatch(target, expectedAlbum, expectedArtists)) continue;
+              const wasFailed = !target.matchedSource;
+              const retried = await scrapeSingleTrack(db, target.id, {
+                partOfBatch: true,
+                parentTaskId: task.id,
+                queryOverride: {
+                  title: item.title,
+                  artist: item.artist || aiRes.artist,
+                  album: item.album || aiRes.album || expectedAlbum,
+                },
+                searchWithAlbum: Boolean(item.album || aiRes.album || expectedAlbum),
+              });
+              if (wasFailed && retried.matchedSource) {
+                succeeded++;
+                failed = Math.max(0, failed - 1);
+              }
             }
           }
         }

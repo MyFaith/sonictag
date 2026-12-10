@@ -1,5 +1,6 @@
 import type {
   ActiveTaskState,
+  AiSettings,
   AppSettings,
   AuthStatus,
   AutomationRuntimeStatus,
@@ -148,6 +149,16 @@ export const api = {
       {
         method: 'PUT',
         body: JSON.stringify(settings),
+      }
+    );
+  },
+
+  testAiConnection(ai: Partial<AiSettings>) {
+    return request<{ ok: boolean; endpoint?: string; reply?: string; error?: string }>(
+      '/api/settings/ai/test',
+      {
+        method: 'POST',
+        body: JSON.stringify(ai),
       }
     );
   },

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import {
+  DEFAULT_AI_SETTINGS,
   DEFAULT_AUTOMATION_SETTINGS,
   DEFAULT_PATH_TEMPLATE,
   DEFAULT_SOURCE_PRIORITY,
@@ -40,6 +41,7 @@ export const useSettingsStore = defineStore('settings', () => {
     preferSameAlbumSource: true,
     convertTraditionalToSimplified: true,
     discogsToken: '',
+    ai: { ...DEFAULT_AI_SETTINGS },
     automation: {
       ...DEFAULT_AUTOMATION_SETTINGS,
       autoScan: { ...DEFAULT_AUTOMATION_SETTINGS.autoScan },

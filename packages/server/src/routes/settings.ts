@@ -4,12 +4,14 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import {
   renderPathTemplate,
+  type AiSettings,
   type AppSettings,
   type DirectoryEntry,
   type TrackMetadata,
 } from '@sonictag/shared';
 import type { AppDatabase } from '../db.js';
 import { activeTasks } from '../services/activeTasks.js';
+import { testAiConnection } from '../services/ai.js';
 import type { AutomationManager } from '../services/automation.js';
 import { getCurrentVersion } from '../services/version.js';
 import { runEnvironmentChecks } from '../services/envCheck.js';
@@ -43,6 +45,28 @@ export function registerSettingsRoutes(
       automationStatus: automation?.getStatus(),
     };
   });
+
+  app.post<{ Body: Partial<AiSettings> }>(
+    '/api/settings/ai/test',
+    async (req, reply) => {
+      const current = db.getSettings().ai;
+      const merged: AiSettings = {
+        ...current,
+        ...(req.body || {}),
+        enabled: true,
+      };
+      try {
+        const result = await testAiConnection(merged);
+        return { ok: true, ...result };
+      } catch (err) {
+        reply.code(400);
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    }
+  );
 
   app.get('/api/automation/status', async () => {
     return {

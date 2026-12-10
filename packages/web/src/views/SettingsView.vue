@@ -19,6 +19,8 @@ import {
   MinusCircle,
   Lock,
   Bot,
+  Cpu,
+  Zap,
   Radar,
   FolderOutput,
   Play,
@@ -36,6 +38,8 @@ import {
   SCRAPER_SOURCE_MAP,
   TEMPLATE_PRESETS,
   TEMPLATE_VARIABLES,
+  type AiApiType,
+  type AiAssistMode,
   type AppSettings,
   type MetadataWriteMode,
   type OrganizeMode,
@@ -45,6 +49,7 @@ import {
 import { useSettingsStore } from '../stores/settings';
 import { useLibraryStore } from '../stores/library';
 import { useAuthStore } from '../stores/auth';
+import { api } from '../api/client';
 import DirectoryPickerModal from '../components/DirectoryPickerModal.vue';
 import CustomCheckbox from '../components/ui/CustomCheckbox.vue';
 import PopConfirm from '../components/ui/PopConfirm.vue';
@@ -101,6 +106,7 @@ async function handleLogout() {
 const form = reactive<AppSettings>({
   ...settingsStore.settings,
   scrapeFields: { ...settingsStore.settings.scrapeFields },
+  ai: { ...settingsStore.settings.ai },
   automation: {
     ...settingsStore.settings.automation,
     autoScan: { ...settingsStore.settings.automation.autoScan },
@@ -108,6 +114,92 @@ const form = reactive<AppSettings>({
     autoOrganize: { ...settingsStore.settings.automation.autoOrganize },
   },
 });
+
+const showAiKey = ref(false);
+const testingAi = ref(false);
+const aiTestResult = ref<{ ok: boolean; message: string } | null>(null);
+
+const aiApiTypes: Array<{
+  id: AiApiType;
+  label: string;
+  desc: string;
+  endpointHint: string;
+  placeholderUrl: string;
+  placeholderModel: string;
+}> = [
+  {
+    id: 'openai',
+    label: 'OpenAI 类型',
+    desc: '标准 Chat Completions 接口，兼容 OpenAI、DeepSeek、通义千问、Ollama 等',
+    endpointHint: '/v1/chat/completions',
+    placeholderUrl: 'https://api.openai.com/v1',
+    placeholderModel: 'gpt-4o-mini',
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic 类型',
+    desc: 'Anthropic Messages 接口，兼容 Claude 官方及中转服务',
+    endpointHint: '/v1/messages',
+    placeholderUrl: 'https://api.anthropic.com',
+    placeholderModel: 'claude-3-5-sonnet-latest',
+  },
+  {
+    id: 'openai-responses',
+    label: 'OpenAI responses 类型',
+    desc: 'OpenAI 新版 Responses 接口格式',
+    endpointHint: '/v1/responses',
+    placeholderUrl: 'https://api.openai.com/v1',
+    placeholderModel: 'gpt-4.1-mini',
+  },
+];
+
+const selectedAiTypeMeta = computed(
+  () => aiApiTypes.find((item) => item.id === form.ai.apiType) || aiApiTypes[0]
+);
+
+const aiAssistModes: Array<{
+  id: AiAssistMode;
+  label: string;
+  desc: string;
+}> = [
+  {
+    id: 'fallback',
+    label: '仅在疑难/未匹配时启用（推荐）',
+    desc: '常规刮削直接命中时不调用 AI，仅在英文意译、专辑匹配率低或未命中时自动介入，节省费用与时间',
+  },
+  {
+    id: 'always',
+    label: '总是优先使用 AI 识别',
+    desc: '刮削前先由 AI 整理标准歌名、歌手与专辑，再前往音乐平台检索封面与歌词',
+  },
+];
+
+async function handleTestAi() {
+  aiTestResult.value = null;
+  testingAi.value = true;
+  try {
+    const res = await api.testAiConnection(form.ai);
+    if (res.ok) {
+      aiTestResult.value = {
+        ok: true,
+        message: `连接成功（${res.endpoint}）`,
+      };
+      library.pushToast('success', 'AI 接口连接测试成功');
+    } else {
+      aiTestResult.value = {
+        ok: false,
+        message: res.error || '连接测试失败',
+      };
+    }
+  } catch (err) {
+    aiTestResult.value = {
+      ok: false,
+      message: err instanceof Error ? err.message : '连接测试失败',
+    };
+  } finally {
+    testingAi.value = false;
+  }
+}
 
 watch(
   () => settingsStore.settings,
@@ -117,6 +209,7 @@ watch(
       scrapeFields: { ...val.scrapeFields },
       sourcePriority: [...val.sourcePriority],
       enabledSources: [...val.enabledSources],
+      ai: { ...val.ai },
       automation: {
         ...val.automation,
         autoScan: { ...val.automation.autoScan },
@@ -155,6 +248,11 @@ const settingSectionMeta: Record<
     label: '刮削配置',
     desc: '勾选需要刮削的字段、繁简转换以及多平台数据源优先级',
     icon: Sparkles,
+  },
+  ai: {
+    label: 'AI 配置',
+    desc: '配置大模型接口与模型，辅助识别英文意译歌名、外文艺名及杂乱标签',
+    icon: Cpu,
   },
   automation: {
     label: '自动化',
@@ -1028,6 +1126,241 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
         />
       </div>
     </section>
+    </div>
+
+    <!-- Section: AI Configuration -->
+    <div v-else-if="activeSection === 'ai'" class="space-y-5">
+      <section
+        class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex items-start gap-3">
+            <div
+              :class="[
+                'flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors',
+                form.ai.enabled
+                  ? 'bg-pink-50 text-[#DB2777] dark:bg-[#EC4899]/15 dark:text-[#EC4899]'
+                  : 'bg-slate-100 text-slate-500 dark:bg-white/[0.06] dark:text-slate-400',
+              ]"
+            >
+              <Cpu class="h-5 w-5" />
+            </div>
+            <div>
+              <h2 class="text-base font-semibold text-slate-900 dark:text-white">
+                启用 AI 辅助刮削
+              </h2>
+              <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                由 AI 识别并还原标准歌名、歌手与专辑，再交由音乐平台拉取真实封面、歌词与标签
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="form.ai.enabled"
+            :class="[
+              'relative inline-flex h-6.5 w-12 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200',
+              form.ai.enabled
+                ? 'bg-[#DB2777] dark:bg-[#EC4899]'
+                : 'bg-slate-300 dark:bg-white/[0.15]',
+            ]"
+            @click="form.ai.enabled = !form.ai.enabled"
+          >
+            <span
+              :class="[
+                'inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-xs transition-transform duration-200',
+                form.ai.enabled ? 'translate-x-5.5' : 'translate-x-1',
+              ]"
+            />
+          </button>
+        </div>
+      </section>
+
+      <section
+        class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <div class="mb-4">
+          <h3 class="text-sm font-semibold text-slate-900 dark:text-white">
+            接口与模型配置
+          </h3>
+          <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            支持 OpenAI、Anthropic 及 OpenAI responses 三种协议格式，填写后可立即测试连通性
+          </p>
+        </div>
+
+        <!-- 1. 接口类型 -->
+        <div class="mb-5">
+          <p class="mb-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+            1. 接口类型
+          </p>
+          <div class="grid gap-3 md:grid-cols-3">
+            <button
+              v-for="item in aiApiTypes"
+              :key="item.id"
+              type="button"
+              :class="[
+                'flex cursor-pointer flex-col items-start rounded-xl border p-3.5 text-left transition-all',
+                form.ai.apiType === item.id
+                  ? 'border-[#DB2777]/60 bg-pink-50/70 shadow-xs dark:border-[#EC4899]/60 dark:bg-[#EC4899]/10'
+                  : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#0F172A] dark:hover:border-white/[0.16]',
+              ]"
+              @click="form.ai.apiType = item.id"
+            >
+              <div class="flex w-full items-center justify-between gap-2">
+                <span class="text-sm font-semibold text-slate-900 dark:text-white">
+                  {{ item.label }}
+                </span>
+                <span
+                  :class="[
+                    'h-2.5 w-2.5 rounded-full',
+                    form.ai.apiType === item.id
+                      ? 'bg-[#DB2777] dark:bg-[#EC4899]'
+                      : 'bg-slate-300 dark:bg-white/[0.15]',
+                  ]"
+                />
+              </div>
+              <span class="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                {{ item.desc }}
+              </span>
+              <span
+                class="font-mono-code mt-2 rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-600 dark:bg-white/[0.06] dark:text-slate-300"
+              >
+                {{ item.endpointHint }}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid gap-4 md:grid-cols-2">
+          <!-- 2. 请求的 URL -->
+          <div>
+            <label
+              for="aiBaseUrl"
+              class="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              2. 请求的 URL
+            </label>
+            <input
+              id="aiBaseUrl"
+              v-model="form.ai.baseUrl"
+              type="text"
+              :placeholder="selectedAiTypeMeta.placeholderUrl"
+              class="font-mono-code h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 placeholder:text-slate-400 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white dark:placeholder:text-slate-500"
+            />
+            <p class="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              可填基础地址（如 {{ selectedAiTypeMeta.placeholderUrl }}）或完整接口路径
+            </p>
+          </div>
+
+          <!-- 3. 模型 -->
+          <div>
+            <label
+              for="aiModel"
+              class="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              3. 模型
+            </label>
+            <input
+              id="aiModel"
+              v-model="form.ai.model"
+              type="text"
+              :placeholder="selectedAiTypeMeta.placeholderModel"
+              class="font-mono-code h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 placeholder:text-slate-400 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white dark:placeholder:text-slate-500"
+            />
+            <p class="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
+              例如 gpt-4o-mini、deepseek-chat、claude-3-5-sonnet-latest
+            </p>
+          </div>
+        </div>
+
+        <!-- API Key -->
+        <div class="mt-4">
+          <label
+            for="aiApiKey"
+            class="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+          >
+            API Key
+          </label>
+          <div class="relative">
+            <input
+              id="aiApiKey"
+              v-model="form.ai.apiKey"
+              :type="showAiKey ? 'text' : 'password'"
+              placeholder="sk-..."
+              class="font-mono-code h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pr-10 pl-3 text-sm text-slate-900 placeholder:text-slate-400 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white dark:placeholder:text-slate-500"
+            />
+            <button
+              type="button"
+              class="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              @click="showAiKey = !showAiKey"
+            >
+              <EyeOff v-if="showAiKey" class="h-4 w-4" />
+              <Eye v-else class="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <!-- 触发策略 -->
+        <div class="mt-5">
+          <p class="mb-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+            触发策略
+          </p>
+          <div class="grid gap-3 md:grid-cols-2">
+            <button
+              v-for="modeItem in aiAssistModes"
+              :key="modeItem.id"
+              type="button"
+              :class="[
+                'flex cursor-pointer flex-col items-start rounded-xl border p-3.5 text-left transition-all',
+                form.ai.mode === modeItem.id
+                  ? 'border-[#DB2777]/60 bg-pink-50/70 dark:border-[#EC4899]/60 dark:bg-[#EC4899]/10'
+                  : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#0F172A] dark:hover:border-white/[0.16]',
+              ]"
+              @click="form.ai.mode = modeItem.id"
+            >
+              <span class="text-xs font-semibold text-slate-900 dark:text-white">
+                {{ modeItem.label }}
+              </span>
+              <span class="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                {{ modeItem.desc }}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Test Connection Bar -->
+        <div
+          class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-white/[0.06]"
+        >
+          <div class="text-xs">
+            <span
+              v-if="aiTestResult"
+              :class="
+                aiTestResult.ok
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              "
+            >
+              {{ aiTestResult.message }}
+            </span>
+            <span v-else class="text-slate-400 dark:text-slate-500">
+              修改配置后建议先测试连接，确认无误再点击右上角保存
+            </span>
+          </div>
+
+          <button
+            type="button"
+            :disabled="testingAi"
+            class="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/[0.12] dark:bg-[#0F172A] dark:text-slate-200 dark:hover:bg-white/[0.08]"
+            @click="handleTestAi"
+          >
+            <Loader2 v-if="testingAi" class="h-3.5 w-3.5 animate-spin text-[#DB2777] dark:text-[#EC4899]" />
+            <Zap v-else class="h-3.5 w-3.5 text-[#DB2777] dark:text-[#EC4899]" />
+            <span>{{ testingAi ? '测试中...' : '测试连接' }}</span>
+          </button>
+        </div>
+      </section>
     </div>
 
     <!-- Section 5: Automation Pipeline -->
