@@ -37,7 +37,7 @@ const envSummary = computed(() => {
   }
   return {
     tone: 'ok' as const,
-    label: `全部 ${checks.length} 项环境依赖已就绪`,
+    label: '外部工具已就绪',
   };
 });
 
@@ -109,7 +109,7 @@ onMounted(() => {
             <div class="flex items-center gap-2">
               <Terminal class="h-4 w-4 text-[#DB2777] dark:text-[#EC4899]" />
               <h4 class="text-sm font-semibold text-slate-900 dark:text-white">
-                运行环境与支持库检测
+                外部依赖环境检测
               </h4>
             </div>
             <span

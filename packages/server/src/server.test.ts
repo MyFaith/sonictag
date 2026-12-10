@@ -303,12 +303,8 @@ test('version utility and /api/version endpoint', async () => {
     assert.equal(envRes.statusCode, 200);
     const env = envRes.json().environment;
     assert.ok(Array.isArray(env.checks));
-    assert.ok(env.checks.some((c: { id: string }) => c.id === 'ffmpeg'));
-    assert.ok(env.checks.some((c: { id: string; status: string }) => c.id === 'sqlite' && c.status === 'ok'));
-    for (const libId of ['music-metadata', 'node-id3', 'opencc-js']) {
-      const found = env.checks.find((c: { id: string }) => c.id === libId);
-      assert.ok(found && found.status === 'ok' && found.version, `expected ${libId} to be ok`);
-    }
+    assert.equal(env.checks.length, 1);
+    assert.equal(env.checks[0].id, 'ffmpeg');
   } finally {
     await app.close();
     await fs.rm(tmpRoot, { recursive: true, force: true });
