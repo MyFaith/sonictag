@@ -3,7 +3,7 @@
 # ---- Stage 1: Build shared, server, and web ----
 FROM node:22-bookworm-slim AS builder
 
-RUN npm install -g pnpm
+RUN npm install -g pnpm@10
 
 WORKDIR /app
 
@@ -29,7 +29,7 @@ ENV NODE_ENV=production \
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
-  && npm install -g pnpm
+  && npm install -g pnpm@10
 
 WORKDIR /app
 
