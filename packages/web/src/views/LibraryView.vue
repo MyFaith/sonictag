@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import {
   RefreshCw,
   Sparkles,
@@ -8,12 +8,15 @@ import {
   Loader2,
   FolderCog,
   Disc3,
+  List,
+  FolderTree,
 } from 'lucide-vue-next';
 import { SCRAPER_SOURCE_MAP, type ScraperSourceId } from '@sonictag/shared';
 import { useLibraryStore } from '../stores/library';
 import { useSettingsStore } from '../stores/settings';
 import KpiStrip from '../components/KpiStrip.vue';
 import TrackTable from '../components/TrackTable.vue';
+import FolderTrackView from '../components/FolderTrackView.vue';
 import TrackDetailPanel from '../components/TrackDetailPanel.vue';
 import CustomSelect from '../components/ui/CustomSelect.vue';
 import PopConfirm from '../components/ui/PopConfirm.vue';
@@ -24,6 +27,23 @@ const emit = defineEmits<{
 
 const library = useLibraryStore();
 const settingsStore = useSettingsStore();
+
+type LibraryViewMode = 'list' | 'folder';
+const VIEW_MODE_KEY = 'sonictag_library_view_mode';
+const viewMode = ref<LibraryViewMode>(
+  typeof window !== 'undefined' && window.localStorage.getItem(VIEW_MODE_KEY) === 'folder'
+    ? 'folder'
+    : 'list'
+);
+
+function setViewMode(mode: LibraryViewMode) {
+  viewMode.value = mode;
+  try {
+    window.localStorage.setItem(VIEW_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const sourceFilterOptions = computed(() => {
   const enabled = new Set(settingsStore.settings.enabledSources);
@@ -237,6 +257,46 @@ async function handleBatchOrganize() {
         class="w-44"
         @update:model-value="(v) => (library.sourceFilter = v as ScraperSourceId | 'all')"
       />
+
+      <!-- View Mode Switcher: List vs Folder -->
+      <div
+        role="radiogroup"
+        aria-label="曲库视图切换"
+        class="inline-flex h-10 items-center rounded-lg border border-slate-200 bg-white p-1 dark:border-white/[0.1] dark:bg-[#192134]"
+      >
+        <button
+          type="button"
+          role="radio"
+          :aria-checked="viewMode === 'list'"
+          title="列表视图"
+          :class="[
+            'interactive-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
+            viewMode === 'list'
+              ? 'bg-[#EC4899]/12 text-[#BE185D] dark:bg-[#EC4899]/20 dark:text-[#F472B6]'
+              : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white',
+          ]"
+          @click="setViewMode('list')"
+        >
+          <List class="h-3.5 w-3.5" />
+          <span>列表</span>
+        </button>
+        <button
+          type="button"
+          role="radio"
+          :aria-checked="viewMode === 'folder'"
+          title="按文件夹分类视图"
+          :class="[
+            'interactive-press inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors',
+            viewMode === 'folder'
+              ? 'bg-[#EC4899]/12 text-[#BE185D] dark:bg-[#EC4899]/20 dark:text-[#F472B6]'
+              : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white',
+          ]"
+          @click="setViewMode('folder')"
+        >
+          <FolderTree class="h-3.5 w-3.5" />
+          <span>文件夹</span>
+        </button>
+      </div>
     </div>
 
     <!-- Setup Callout if Source Directory is not configured -->
@@ -294,6 +354,7 @@ async function handleBatchOrganize() {
           </p>
         </div>
 
+        <FolderTrackView v-else-if="viewMode === 'folder'" :tracks="library.tracks" />
         <TrackTable v-else :tracks="library.tracks" />
       </div>
 
