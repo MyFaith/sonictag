@@ -34,7 +34,61 @@
 - **pnpm** >= 9
 - **ffmpeg**（可选，仅在使用单文件 CUE 无损分轨整理时需要）
 
-## 快速开始
+## Docker 部署（推荐）
+
+镜像已预装 `ffmpeg`，支持 `linux/amd64` 与 `linux/arm64`，开箱即用。首次访问会引导设置登录密码。
+
+### 方式 1：Docker Compose
+
+```yaml
+services:
+  sonictag:
+    image: <你的DockerHub用户名>/sonictag:latest
+    container_name: sonictag
+    restart: unless-stopped
+    ports:
+      - "3840:3840"
+    environment:
+      - TZ=Asia/Shanghai
+      - PORT=3840
+      - SONICTAG_DB_PATH=/data/sonictag.db
+    volumes:
+      - ./data:/data
+      # 如需使用硬链接模式（PT 保种），请确保源目录与整理目录位于同一挂载卷下，例如统一挂载 /media
+      - /path/to/music/source:/music/source
+      - /path/to/music/target:/music/target
+```
+
+启动服务：
+
+```bash
+docker compose up -d
+```
+
+### 方式 2：Docker CLI
+
+```bash
+docker run -d \
+  --name sonictag \
+  --restart unless-stopped \
+  -p 3840:3840 \
+  -e TZ=Asia/Shanghai \
+  -e SONICTAG_DB_PATH=/data/sonictag.db \
+  -v $(pwd)/data:/data \
+  -v /path/to/music/source:/music/source \
+  -v /path/to/music/target:/music/target \
+  <你的DockerHub用户名>/sonictag:latest
+```
+
+启动后访问 `http://<服务器IP>:3840` 即可。
+
+### 本地自行构建镜像
+
+```bash
+docker build -t sonictag:local .
+```
+
+## 快速开始（源码运行）
 
 ### 1. 安装依赖
 
@@ -72,6 +126,7 @@ pnpm --filter @sonictag/server start
 | --- | --- | --- |
 | `PORT` | `3840` | 后端 HTTP 服务端口 |
 | `HOST` | `0.0.0.0` | 后端监听地址 |
+| `SONICTAG_DB_PATH` | `./data/sonictag.db` | SQLite 数据库文件路径（Docker 默认 `/data/sonictag.db`） |
 
 ## 目录结构
 
