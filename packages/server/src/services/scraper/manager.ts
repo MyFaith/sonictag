@@ -4,6 +4,7 @@ import {
   type AppSettings,
   type ScrapeCandidate,
   type ScraperSourceId,
+  type TaskLogAiDebug,
   type TaskLogFieldDetail,
   type TaskLogSourceAttempt,
   type TrackMetadata,
@@ -297,6 +298,8 @@ export interface ScrapeTrackOptions {
   partOfBatch?: boolean;
   /** Parent batch task ID so per-track detailed logs are recorded under the batch task */
   parentTaskId?: string;
+  /** Optional AI debug metadata passed from batch AI resolution */
+  aiDebug?: TaskLogAiDebug;
 }
 
 export async function scrapeSingleTrack(
@@ -386,6 +389,7 @@ export async function scrapeSingleTrack(
     const seenCandidateIds = new Set<string>();
     const triedSources: TaskLogSourceAttempt[] = [];
     const errors: string[] = [];
+    let aiDebug: TaskLogAiDebug | undefined = options.aiDebug;
 
     // If single-track AI 'always' mode is enabled, resolve query via AI first
     if (
@@ -396,12 +400,24 @@ export async function scrapeSingleTrack(
       settings.ai.apiKey
     ) {
       const folderHint = path.posix.dirname(track.relativePath.replace(/\\/g, '/'));
-      const aiRes = await resolveTracksWithAi(
+      const aiOutcome = await resolveTracksWithAi(
         settings.ai,
         [track],
         folderHint === '.' ? undefined : folderHint
       );
-      const hint = aiRes?.tracks[0];
+      const hint = aiOutcome.result?.tracks[0];
+      aiDebug = {
+        used: true,
+        mode: settings.ai.mode,
+        ...aiOutcome.debug,
+        parsedQuery: hint
+          ? {
+              title: hint.title,
+              artist: hint.artist || aiOutcome.result?.artist,
+              album: hint.album || aiOutcome.result?.album,
+            }
+          : undefined,
+      };
       if (hint) {
         query.title = hint.title || query.title;
         if (hint.artist) query.artist = hint.artist;
@@ -537,12 +553,24 @@ export async function scrapeSingleTrack(
       !allCandidates.some((c) => c.score >= 75)
     ) {
       const folderHint = path.posix.dirname(track.relativePath.replace(/\\/g, '/'));
-      const aiRes = await resolveTracksWithAi(
+      const aiOutcome = await resolveTracksWithAi(
         settings.ai,
         [track],
         folderHint === '.' ? undefined : folderHint
       );
-      const hint = aiRes?.tracks[0];
+      const hint = aiOutcome.result?.tracks[0];
+      aiDebug = {
+        used: true,
+        mode: settings.ai.mode,
+        ...aiOutcome.debug,
+        parsedQuery: hint
+          ? {
+              title: hint.title,
+              artist: hint.artist || aiOutcome.result?.artist,
+              album: hint.album || aiOutcome.result?.album,
+            }
+          : undefined,
+      };
       if (hint) {
         const aiQuery: ScrapeQuery = {
           title: hint.title,
@@ -600,6 +628,7 @@ export async function scrapeSingleTrack(
           fileName: track.fileName,
           status: 'failed',
           triedSources,
+          aiDebug,
           message: errMsg,
         });
       }
@@ -687,6 +716,7 @@ export async function scrapeSingleTrack(
             : undefined,
         matchScore: best.score,
         triedSources,
+        aiDebug,
         fields: fieldDetails,
         message: settings.convertTraditionalToSimplified
           ? `${finalBest.matchReason} · 已转简体`
@@ -884,6 +914,7 @@ export async function scrapeBatchTracks(
   const scrapedTracks: TrackRecord[] = [];
   const batchSettings = db.getSettings();
   const aiPreHints = new Map<string, { title: string; artist?: string; album?: string }>();
+  const aiPreDebugs = new Map<string, TaskLogAiDebug>();
 
   try {
     // If AI 'always' mode is enabled, resolve each folder group once before per-track scraping
@@ -897,22 +928,33 @@ export async function scrapeBatchTracks(
       }
       for (const groupTracks of preGroups.values()) {
         const dir = path.posix.dirname(groupTracks[0].relativePath.replace(/\\/g, '/'));
-        const aiRes = await resolveTracksWithAi(
+        const aiOutcome = await resolveTracksWithAi(
           batchSettings.ai,
           groupTracks,
           dir === '.' ? undefined : dir
         );
-        if (aiRes) {
-          for (const item of aiRes.tracks) {
-            const target = groupTracks[item.index];
-            if (target) {
-              aiPreHints.set(target.id, {
-                title: item.title,
-                artist: item.artist || aiRes.artist,
-                album: item.album || aiRes.album,
-              });
-            }
+        const matchedIndices = new Map<number, { title: string; artist?: string; album?: string }>();
+        if (aiOutcome.result) {
+          for (const item of aiOutcome.result.tracks) {
+            matchedIndices.set(item.index, {
+              title: item.title,
+              artist: item.artist || aiOutcome.result.artist,
+              album: item.album || aiOutcome.result.album,
+            });
           }
+        }
+        for (let idx = 0; idx < groupTracks.length; idx++) {
+          const target = groupTracks[idx];
+          const parsedQuery = matchedIndices.get(idx);
+          if (parsedQuery) {
+            aiPreHints.set(target.id, parsedQuery);
+          }
+          aiPreDebugs.set(target.id, {
+            used: true,
+            mode: batchSettings.ai.mode,
+            ...aiOutcome.debug,
+            parsedQuery,
+          });
         }
       }
     }
@@ -925,6 +967,7 @@ export async function scrapeBatchTracks(
           partOfBatch: true,
           parentTaskId: task.id,
           queryOverride: preHint,
+          aiDebug: aiPreDebugs.get(track.id),
         });
         if (updated.matchedSource) {
           succeeded++;
@@ -1060,26 +1103,33 @@ export async function scrapeBatchTracks(
         );
         if (remainingNeedFix.length > 0) {
           const dir = path.posix.dirname(first.relativePath.replace(/\\/g, '/'));
-          const aiRes = await resolveTracksWithAi(
+          const aiOutcome = await resolveTracksWithAi(
             batchSettings.ai,
             refreshedGroup,
             dir === '.' ? undefined : dir
           );
-          if (aiRes) {
-            for (const item of aiRes.tracks) {
+          if (aiOutcome.result) {
+            for (const item of aiOutcome.result.tracks) {
               const target = refreshedGroup[item.index];
               if (!target) continue;
               if (isCleanTrackMatch(target, expectedAlbum, expectedArtists)) continue;
               const wasFailed = !target.matchedSource;
+              const parsedQuery = {
+                title: item.title,
+                artist: item.artist || aiOutcome.result.artist,
+                album: item.album || aiOutcome.result.album || expectedAlbum,
+              };
               const retried = await scrapeSingleTrack(db, target.id, {
                 partOfBatch: true,
                 parentTaskId: task.id,
-                queryOverride: {
-                  title: item.title,
-                  artist: item.artist || aiRes.artist,
-                  album: item.album || aiRes.album || expectedAlbum,
+                queryOverride: parsedQuery,
+                searchWithAlbum: Boolean(parsedQuery.album),
+                aiDebug: {
+                  used: true,
+                  mode: batchSettings.ai.mode,
+                  ...aiOutcome.debug,
+                  parsedQuery,
                 },
-                searchWithAlbum: Boolean(item.album || aiRes.album || expectedAlbum),
               });
               if (wasFailed && retried.matchedSource) {
                 succeeded++;

@@ -391,6 +391,43 @@ function formatShortTime(iso: string): string {
               </div>
             </div>
 
+            <!-- AI Recognition Debug Log -->
+            <div
+              v-if="entry.aiDebug?.used"
+              class="mt-2.5 rounded-lg border border-slate-200/80 bg-slate-50/80 p-2.5 text-xs dark:border-white/[0.08] dark:bg-[#0F172A]/70"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="font-medium text-slate-700 dark:text-slate-200">
+                  AI 识别调试日志
+                  <span v-if="entry.aiDebug.model" class="font-mono-code ml-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    ({{ entry.aiDebug.model }}<template v-if="entry.aiDebug.durationMs != null"> · {{ entry.aiDebug.durationMs }}ms</template>)
+                  </span>
+                </span>
+                <span
+                  v-if="entry.aiDebug.error"
+                  class="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-medium text-red-700 dark:bg-red-500/20 dark:text-red-300"
+                >
+                  AI 报错
+                </span>
+              </div>
+              <p
+                v-if="entry.aiDebug.parsedQuery"
+                class="mt-1 text-[11px] text-slate-600 dark:text-slate-300"
+              >
+                提取检索词：{{ entry.aiDebug.parsedQuery.title || '-' }} / {{ entry.aiDebug.parsedQuery.artist || '-' }} / {{ entry.aiDebug.parsedQuery.album || '-' }}
+              </p>
+              <p
+                v-if="entry.aiDebug.error"
+                class="mt-1 text-[11px] text-red-600 dark:text-red-300"
+              >
+                {{ entry.aiDebug.error }}
+              </p>
+              <pre
+                v-if="entry.aiDebug.rawReply"
+                class="font-mono-code mt-1.5 max-h-40 overflow-auto rounded bg-white p-2 text-[11px] whitespace-pre-wrap break-all text-slate-700 ring-1 ring-slate-200/80 dark:bg-[#192134] dark:text-slate-300 dark:ring-white/[0.08]"
+              >{{ entry.aiDebug.rawReply }}</pre>
+            </div>
+
             <!-- Scraped Fields Grid -->
             <div v-if="entry.fields?.length" class="mt-3">
               <p class="mb-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">

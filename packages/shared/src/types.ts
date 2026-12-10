@@ -299,6 +299,21 @@ export interface TaskLogSourceAttempt {
   error?: string;
 }
 
+export interface TaskLogAiDebug {
+  used: boolean;
+  mode?: AiAssistMode;
+  model?: string;
+  endpoint?: string;
+  durationMs?: number;
+  rawReply?: string;
+  parsedQuery?: {
+    title?: string;
+    artist?: string;
+    album?: string;
+  };
+  error?: string;
+}
+
 export interface TaskLogEntry {
   id: string;
   timestamp: string;
@@ -310,6 +325,7 @@ export interface TaskLogEntry {
   lyricsSourceName?: string;
   matchScore?: number;
   triedSources?: TaskLogSourceAttempt[];
+  aiDebug?: TaskLogAiDebug;
   fields?: TaskLogFieldDetail[];
   targetPath?: string;
   organizeMode?: OrganizeMode;

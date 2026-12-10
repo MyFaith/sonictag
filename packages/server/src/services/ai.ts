@@ -181,6 +181,17 @@ function extractJsonObject(text: string): unknown {
   return JSON.parse(candidate);
 }
 
+export interface AiResolutionOutcome {
+  result: AiAlbumRecognitionResult | null;
+  debug: {
+    endpoint: string;
+    model: string;
+    durationMs: number;
+    rawReply?: string;
+    error?: string;
+  };
+}
+
 /**
  * Ask the configured AI model to normalize/translate messy filenames, English-translated
  * SACD titles, or Cantonese/English artist aliases into standard search queries for
@@ -190,9 +201,25 @@ export async function resolveTracksWithAi(
   ai: AiSettings,
   tracks: TrackRecord[],
   folderHint?: string
-): Promise<AiAlbumRecognitionResult | null> {
+): Promise<AiResolutionOutcome> {
+  const startedAt = Date.now();
+  let endpoint = ai.baseUrl || '';
+  try {
+    endpoint = resolveAiEndpoint(ai.baseUrl, ai.apiType);
+  } catch {
+    // keep raw baseUrl for debug log
+  }
+
   if (!ai.enabled || !ai.apiKey?.trim() || !ai.model?.trim() || tracks.length === 0) {
-    return null;
+    return {
+      result: null,
+      debug: {
+        endpoint,
+        model: ai.model || '',
+        durationMs: 0,
+        error: 'AI 未启用或配置不完整',
+      },
+    };
   }
 
   const systemPrompt = [
@@ -218,8 +245,9 @@ export async function resolveTracksWithAi(
     .filter(Boolean)
     .join('\n');
 
+  let raw = '';
   try {
-    const raw = await callAiModel(ai, systemPrompt, userPrompt);
+    raw = await callAiModel(ai, systemPrompt, userPrompt, 45000);
     const parsed = extractJsonObject(raw) as {
       artist?: unknown;
       album?: unknown;
@@ -249,12 +277,39 @@ export async function resolveTracksWithAi(
       }
     }
 
+    const durationMs = Date.now() - startedAt;
+    console.log(
+      `[SonicTag AI] ${ai.apiType} (${ai.model}) ${durationMs}ms | folder=${folderHint || '-'} | tracks=${resultTracks.length}/${tracks.length}\n${raw.slice(0, 1500)}`
+    );
+
     return {
-      artist: typeof parsed.artist === 'string' ? parsed.artist.trim() || undefined : undefined,
-      album: typeof parsed.album === 'string' ? parsed.album.trim() || undefined : undefined,
-      tracks: resultTracks,
+      result: {
+        artist: typeof parsed.artist === 'string' ? parsed.artist.trim() || undefined : undefined,
+        album: typeof parsed.album === 'string' ? parsed.album.trim() || undefined : undefined,
+        tracks: resultTracks,
+      },
+      debug: {
+        endpoint,
+        model: ai.model,
+        durationMs,
+        rawReply: raw.slice(0, 2000),
+      },
     };
-  } catch {
-    return null;
+  } catch (err) {
+    const durationMs = Date.now() - startedAt;
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[SonicTag AI Error] ${ai.apiType} (${ai.model}) ${durationMs}ms | ${errMsg}${raw ? `\nRaw reply:\n${raw.slice(0, 1500)}` : ''}`
+    );
+    return {
+      result: null,
+      debug: {
+        endpoint,
+        model: ai.model,
+        durationMs,
+        rawReply: raw ? raw.slice(0, 2000) : undefined,
+        error: errMsg,
+      },
+    };
   }
 }
