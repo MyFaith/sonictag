@@ -309,7 +309,14 @@ function toggleCheckFolderTracks() {
 </script>
 
 <template>
-  <div class="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+  <div
+    :class="[
+      'grid min-h-0 flex-1 grid-cols-1 gap-4',
+      library.selectedTrack
+        ? 'lg:grid-cols-[220px_minmax(0,1fr)]'
+        : 'lg:grid-cols-[250px_minmax(0,1fr)]',
+    ]"
+  >
     <!-- Left Folder Tree Sidebar -->
     <aside
       class="flex max-h-64 min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none lg:max-h-none"
@@ -418,7 +425,7 @@ function toggleCheckFolderTracks() {
                 ]"
               />
             </button>
-            <span v-else class="h-5 w-5 shrink-0" />
+            <span v-else-if="hasAnyParentFolder" class="h-5 w-5 shrink-0" />
 
             <button
               type="button"

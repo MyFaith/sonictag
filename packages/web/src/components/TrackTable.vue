@@ -432,7 +432,7 @@ function statusBadge(status: TrackRecord['status']) {
                 @change="togglePageChecked()"
               />
             </th>
-            <th class="px-4 py-3.5">
+            <th class="min-w-[180px] px-4 py-3.5 whitespace-nowrap">
               <button
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-white"
@@ -445,7 +445,7 @@ function statusBadge(status: TrackRecord['status']) {
                 <ArrowUpDown v-else class="h-3 w-3 opacity-45" />
               </button>
             </th>
-            <th class="hidden px-4 py-3.5 md:table-cell">
+            <th class="hidden min-w-[96px] px-4 py-3.5 whitespace-nowrap md:table-cell">
               <button
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-white"
@@ -458,7 +458,7 @@ function statusBadge(status: TrackRecord['status']) {
                 <ArrowUpDown v-else class="h-3 w-3 opacity-45" />
               </button>
             </th>
-            <th class="px-4 py-3.5">
+            <th class="px-4 py-3.5 whitespace-nowrap">
               <button
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-white"
@@ -471,7 +471,7 @@ function statusBadge(status: TrackRecord['status']) {
                 <ArrowUpDown v-else class="h-3 w-3 opacity-45" />
               </button>
             </th>
-            <th class="hidden px-4 py-3.5 lg:table-cell">
+            <th class="hidden min-w-[236px] px-4 py-3.5 whitespace-nowrap lg:table-cell">
               <button
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-white"
@@ -484,7 +484,7 @@ function statusBadge(status: TrackRecord['status']) {
                 <ArrowUpDown v-else class="h-3 w-3 opacity-45" />
               </button>
             </th>
-            <th class="hidden px-4 py-3.5 xl:table-cell">
+            <th class="hidden px-4 py-3.5 whitespace-nowrap xl:table-cell">
               <button
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-white"
@@ -497,7 +497,7 @@ function statusBadge(status: TrackRecord['status']) {
                 <ArrowUpDown v-else class="h-3 w-3 opacity-45" />
               </button>
             </th>
-            <th class="hidden px-4 py-3.5 2xl:table-cell">
+            <th class="hidden px-4 py-3.5 whitespace-nowrap 2xl:table-cell">
               <button
                 type="button"
                 class="inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-white"
@@ -652,14 +652,14 @@ function statusBadge(status: TrackRecord['status']) {
             </td>
 
             <!-- Scrape Fields Coverage -->
-            <td class="hidden max-w-[320px] px-4 py-3.5 lg:table-cell">
-              <div class="flex flex-wrap gap-2">
+            <td class="hidden min-w-[236px] max-w-[320px] px-4 py-3.5 lg:table-cell">
+              <div class="flex flex-wrap gap-1.5">
                 <span
                   v-for="field in getTrackFieldStatuses(track)"
                   :key="field.key"
                   :title="field.tooltip"
                   :class="[
-                    'inline-flex items-center rounded-md px-2 py-1 text-[11px] leading-none font-medium transition-colors',
+                    'inline-flex shrink-0 items-center rounded-md px-2 py-1 text-[11px] leading-none font-medium whitespace-nowrap transition-colors',
                     field.filled
                       ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200/80 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/25'
                       : 'bg-slate-100/90 text-slate-400 dark:bg-white/[0.04] dark:text-slate-500',
