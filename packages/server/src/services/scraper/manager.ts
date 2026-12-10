@@ -399,15 +399,25 @@ export async function scrapeSingleTrack(
     // If single-track AI 'always' mode is enabled, resolve query via AI first
     if (
       !options.partOfBatch &&
-      !hasOverride &&
       settings.ai?.enabled &&
       settings.ai.mode === 'always' &&
       settings.ai.apiKey
     ) {
       const folderHint = path.posix.dirname(track.relativePath.replace(/\\/g, '/'));
+      const trackForAi: TrackRecord = hasOverride
+        ? {
+            ...track,
+            originalMeta: {
+              ...track.originalMeta,
+              title: query.title,
+              artist: query.artist ?? track.originalMeta.artist,
+              album: query.album ?? track.originalMeta.album,
+            },
+          }
+        : track;
       const aiOutcome = await resolveTracksWithAi(
         settings.ai,
-        [track],
+        [trackForAi],
         folderHint === '.' ? undefined : folderHint
       );
       const hint = aiOutcome.result?.tracks[0];
@@ -551,16 +561,26 @@ export async function scrapeSingleTrack(
     // AI fallback for single-track scraping when normal search failed or scored low
     if (
       !options.partOfBatch &&
-      !hasOverride &&
       settings.ai?.enabled &&
       settings.ai.mode === 'fallback' &&
       settings.ai.apiKey &&
       !allCandidates.some((c) => c.score >= 75)
     ) {
       const folderHint = path.posix.dirname(track.relativePath.replace(/\\/g, '/'));
+      const trackForAi: TrackRecord = hasOverride
+        ? {
+            ...track,
+            originalMeta: {
+              ...track.originalMeta,
+              title: query.title,
+              artist: query.artist ?? track.originalMeta.artist,
+              album: query.album ?? track.originalMeta.album,
+            },
+          }
+        : track;
       const aiOutcome = await resolveTracksWithAi(
         settings.ai,
-        [track],
+        [trackForAi],
         folderHint === '.' ? undefined : folderHint
       );
       const hint = aiOutcome.result?.tracks[0];
