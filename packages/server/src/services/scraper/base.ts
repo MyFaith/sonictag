@@ -4,6 +4,8 @@ import { toSimplified } from './chinese.js';
 export interface ScrapeQuery {
   title: string;
   artist?: string;
+  /** Dynamically resolved aliases (e.g. CJK name for a Latin artist name) */
+  artistAliases?: string[];
   album?: string;
   duration?: number;
   /** When true, include album in search keyword for targeted album matching */
@@ -111,7 +113,17 @@ export function scoreCandidate(
   candidate: Pick<ScrapeCandidate, 'title' | 'artist' | 'album' | 'duration'>
 ): { score: number; reason: string } {
   const titleSim = tokenSimilarity(query.title, candidate.title);
-  const artistSim = query.artist ? tokenSimilarity(query.artist, candidate.artist) : 0.6;
+
+  const artistTerms = [query.artist, ...(query.artistAliases || [])].filter(
+    (v): v is string => Boolean(v?.trim())
+  );
+  let artistSim = 0.6;
+  if (artistTerms.length > 0) {
+    artistSim = candidate.artist
+      ? Math.max(...artistTerms.map((term) => tokenSimilarity(term, candidate.artist)))
+      : 0;
+  }
+
   const hasQueryAlbum = Boolean(query.album?.trim());
   const hasCandidateAlbum = Boolean(candidate.album?.trim());
   const albumSim =
@@ -135,12 +147,18 @@ export function scoreCandidate(
   } else {
     rawScore = titleSim * 52 + artistSim * 28 + albumSim * 14 + durationBonus;
   }
+
+  // Strongly penalize clear artist mismatch when artist was specified in query
+  if (artistTerms.length > 0 && candidate.artist && artistSim < 0.25) {
+    rawScore -= 25;
+  }
+
   const score = Math.max(0, Math.min(100, Math.round(rawScore)));
 
   const reasons: string[] = [];
   if (titleSim >= 0.9) reasons.push('标题精确');
   else if (titleSim >= 0.6) reasons.push('标题相近');
-  if (query.artist && artistSim >= 0.8) reasons.push('歌手匹配');
+  if (artistTerms.length > 0 && artistSim >= 0.8) reasons.push('歌手匹配');
   if (hasQueryAlbum && hasCandidateAlbum && albumSim >= 0.75) reasons.push('专辑一致');
   if (durationBonus >= 4) reasons.push('时长吻合');
 

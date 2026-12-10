@@ -11,7 +11,11 @@ import {
   buildSearchKeyword,
   scoreCandidate,
 } from './services/scraper/base.js';
-import { inferAlbumFromRelativePath } from './services/scraper/manager.js';
+import {
+  inferAlbumFromRelativePath,
+  inferArtistFromRelativePath,
+} from './services/scraper/manager.js';
+import { alignAlbumToLocalTracks } from './services/scraper/albumSearch.js';
 import { getCurrentVersion } from './services/version.js';
 
 function sha256(buf: Buffer): string {
@@ -482,4 +486,107 @@ test('inferAlbumFromRelativePath and buildSearchKeyword handle folder hints and 
     }),
     '全是爱 海阔天空 Beyond'
   );
+  assert.equal(
+    inferArtistFromRelativePath('Alan Tam - Good Time sacd 24-88 flac/01.flac'),
+    'Alan Tam'
+  );
+});
+
+test('scraper scoring: penalizes mismatched artist and recognizes dynamic artistAliases', () => {
+  const wrongArtist = scoreCandidate(
+    {
+      title: 'Safe And Sound',
+      artist: 'Alan Tam',
+      artistAliases: ['谭咏麟'],
+      album: 'Good Time',
+      duration: 240,
+    },
+    {
+      title: 'Safe And Sound',
+      artist: 'Chris Cornell',
+      album: 'Good Time',
+      duration: 240,
+    }
+  );
+  assert.ok(
+    wrongArtist.score < 55,
+    `expected mismatched artist score < 55, got ${wrongArtist.score}`
+  );
+
+  const aliasArtist = scoreCandidate(
+    {
+      title: '一生中最爱',
+      artist: 'Alan Tam',
+      artistAliases: ['谭咏麟'],
+      album: 'Good Time',
+      duration: 240,
+    },
+    {
+      title: '一生中最爱',
+      artist: '谭咏麟',
+      album: 'Good Time',
+      duration: 240,
+    }
+  );
+  assert.equal(aliasArtist.score, 100);
+});
+
+test('alignAlbumToLocalTracks aligns English-titled tracks to Chinese album by trackNumber and duration', () => {
+  const makeTrack = (id: string, title: string, trackNumber: number, duration: number) =>
+    ({
+      id,
+      sourcePath: `/music/${id}.flac`,
+      relativePath: `Alan Tam - Good Time/${id}.flac`,
+      fileName: `${id}.flac`,
+      ext: '.flac',
+      fileSize: 1000,
+      mtimeMs: 1000,
+      status: 'pending_scrape' as const,
+      originalMeta: {
+        title,
+        artist: 'Alan Tam',
+        album: 'Good Time',
+        trackNumber,
+        duration,
+      },
+      scrapedMeta: null,
+      matchedSource: null,
+      albumGroupKey: 'dir::alan tam - good time',
+      targetPath: null,
+      organizedAt: null,
+      organizeMode: null,
+      lastError: null,
+      candidates: [],
+      createdAt: '',
+      updatedAt: '',
+    });
+
+  const localTracks = [
+    makeTrack('t1', 'Untangled', 1, 215),
+    makeTrack('t2', 'Safe And Sound', 2, 248),
+    makeTrack('t3', 'Positive', 3, 230),
+  ];
+
+  const aligned = alignAlbumToLocalTracks(
+    localTracks,
+    {
+      sourceId: 'netease',
+      albumId: '999',
+      albumTitle: 'Good Time',
+      albumArtist: '谭咏麟',
+      year: 1999,
+      tracks: [
+        { sourceTrackId: 's1', title: '千载不变', artist: '谭咏麟', trackNumber: 1, duration: 215 },
+        { sourceTrackId: 's2', title: '幻影', artist: '谭咏麟', trackNumber: 2, duration: 248 },
+        { sourceTrackId: 's3', title: '正能量', artist: '谭咏麟', trackNumber: 3, duration: 230 },
+      ],
+    },
+    'Good Time',
+    ['Alan Tam', '谭咏麟']
+  );
+
+  assert.ok(aligned);
+  assert.equal(aligned.matches.get('t1')?.title, '千载不变');
+  assert.equal(aligned.matches.get('t2')?.title, '幻影');
+  assert.equal(aligned.matches.get('t3')?.title, '正能量');
 });
