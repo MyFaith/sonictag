@@ -17,6 +17,7 @@ const VALID_SETTINGS_SECTIONS: SettingsSection[] = [
   'naming',
   'scrapers',
   'automation',
+  'about',
 ];
 
 function parseRoute(pathname: string): {

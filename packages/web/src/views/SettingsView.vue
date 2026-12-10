@@ -24,6 +24,11 @@ import {
   Play,
   RefreshCw,
   ChevronRight,
+  Info,
+  Disc3,
+  ShieldCheck,
+  Layers,
+  Cpu,
 } from 'lucide-vue-next';
 import type { SettingsSection } from '../components/SidebarNav.vue';
 import {
@@ -112,6 +117,11 @@ const settingSectionMeta: Record<
     label: '自动化',
     desc: '自动检测新曲入库，按规则串联自动刮削与自动整理流水线',
     icon: Bot,
+  },
+  about: {
+    label: '关于',
+    desc: '了解 SonicTag 项目介绍、核心特性与当前版本信息',
+    icon: Info,
   },
 };
 
@@ -403,6 +413,7 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
         </p>
       </div>
       <PopConfirm
+        v-if="activeSection !== 'about'"
         title="确认保存系统设置？"
         description="新的目录路径、整理与写入策略、命名模板及刮削源配置将立即生效。"
         confirm-text="保存设置"
@@ -1492,6 +1503,167 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
             </label>
           </div>
         </div>
+      </section>
+    </div>
+
+    <!-- Section 6: About -->
+    <div v-else-if="activeSection === 'about'" class="space-y-5">
+      <!-- Brand Hero Card -->
+      <section
+        class="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <div
+          aria-hidden="true"
+          class="pointer-events-none absolute -top-16 -right-16 h-48 w-48 rounded-full bg-[#EC4899]/10 blur-3xl dark:bg-[#EC4899]/15"
+        />
+        <div class="relative flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+          <div class="flex items-center gap-4">
+            <div
+              class="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#EC4899] to-[#DB2777] text-white shadow-lg shadow-[#EC4899]/25"
+            >
+              <Disc3 class="h-8 w-8" />
+            </div>
+            <div>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <h3 class="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  SonicTag
+                </h3>
+                <span
+                  class="font-mono-code inline-flex items-center rounded-full bg-pink-50 px-2.5 py-0.5 text-xs font-semibold text-[#BE185D] ring-1 ring-inset ring-pink-200 dark:bg-[#EC4899]/15 dark:text-[#F472B6] dark:ring-[#EC4899]/30"
+                >
+                  v{{ settingsStore.appVersion }}
+                </span>
+              </div>
+              <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                面向本地音乐曲库与 PT 保种场景的音乐元数据刮削与自动整理中心
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <p class="relative mt-4 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+          SonicTag 致力于解决本地高解析度无损曲库标签杂乱、封面与歌词缺失、目录结构不规范以及 PT 做种目录无法直接修改源文件等痛点。通过增量扫描、多源聚合刮削、PT 安全硬链接整理与可精细配置的自动化流水线，让每一张专辑都井井有条。
+        </p>
+      </section>
+
+      <!-- Core Features Grid -->
+      <section class="grid gap-4 sm:grid-cols-2">
+        <div
+          class="card-lift rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+        >
+          <div class="flex items-center gap-2.5">
+            <div
+              class="flex h-9 w-9 items-center justify-center rounded-xl bg-pink-50 text-[#DB2777] dark:bg-[#EC4899]/15 dark:text-[#EC4899]"
+            >
+              <Sparkles class="h-4.5 w-4.5" />
+            </div>
+            <h4 class="text-sm font-semibold text-slate-900 dark:text-white">
+              多源聚合刮削
+            </h4>
+          </div>
+          <p class="mt-2.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            聚合网易云音乐、QQ 音乐、酷狗、酷我、咪咕、MusicBrainz、Discogs、iTunes、Deezer 等多平台数据源，支持自定义优先级、繁简自动转换、多源候选比对及按字段精细控制。
+          </p>
+        </div>
+
+        <div
+          class="card-lift rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+        >
+          <div class="flex items-center gap-2.5">
+            <div
+              class="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400"
+            >
+              <ShieldCheck class="h-4.5 w-4.5" />
+            </div>
+            <h4 class="text-sm font-semibold text-slate-900 dark:text-white">
+              PT 保种安全整理
+            </h4>
+          </div>
+          <p class="mt-2.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            硬链接模式零字节修改源文件，元数据以 Sidecar（.nfo / .lrc / cover.jpg）外置输出，100% 保护 PT 校验与做种；复制/移动模式支持内嵌写入音频标签，并支持一键撤销整理。
+          </p>
+        </div>
+
+        <div
+          class="card-lift rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+        >
+          <div class="flex items-center gap-2.5">
+            <div
+              class="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400"
+            >
+              <Layers class="h-4.5 w-4.5" />
+            </div>
+            <h4 class="text-sm font-semibold text-slate-900 dark:text-white">
+              增量扫描与 CUE 整轨
+            </h4>
+          </div>
+          <p class="mt-2.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            支持常见无损与有损音频格式增量扫描；自动解析单文件整轨 CUE（兼容 UTF-8 / GB18030 / GBK），整理时可通过 ffmpeg 无损分轨而不改动原始文件。
+          </p>
+        </div>
+
+        <div
+          class="card-lift rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+        >
+          <div class="flex items-center gap-2.5">
+            <div
+              class="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-500/15 dark:text-amber-400"
+            >
+              <Bot class="h-4.5 w-4.5" />
+            </div>
+            <h4 class="text-sm font-semibold text-slate-900 dark:text-white">
+              精细化自动化流水线
+            </h4>
+          </div>
+          <p class="mt-2.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+            支持独立开关控制自动监听新曲入库、自动刮削与自动整理，可灵活配置写入防抖、匹配度门槛及封面/歌词校验条件，全程记录逐曲任务日志。
+          </p>
+        </div>
+      </section>
+
+      <!-- Technical Stack & Version Details -->
+      <section
+        class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <div class="flex items-center gap-2">
+          <Cpu class="h-4 w-4 text-slate-400 dark:text-slate-500" />
+          <h4 class="text-sm font-semibold text-slate-900 dark:text-white">项目与架构信息</h4>
+        </div>
+
+        <dl class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            class="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-white/[0.06] dark:bg-[#0F172A]/70"
+          >
+            <dt class="text-[11px] text-slate-400 dark:text-slate-500">当前版本</dt>
+            <dd class="font-mono-code mt-0.5 text-sm font-semibold text-slate-900 dark:text-white">
+              v{{ settingsStore.appVersion }}
+            </dd>
+          </div>
+          <div
+            class="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-white/[0.06] dark:bg-[#0F172A]/70"
+          >
+            <dt class="text-[11px] text-slate-400 dark:text-slate-500">前端架构</dt>
+            <dd class="mt-0.5 text-xs font-medium text-slate-800 dark:text-slate-200">
+              Vue 3 · Pinia · Tailwind CSS v4
+            </dd>
+          </div>
+          <div
+            class="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-white/[0.06] dark:bg-[#0F172A]/70"
+          >
+            <dt class="text-[11px] text-slate-400 dark:text-slate-500">后端服务</dt>
+            <dd class="mt-0.5 text-xs font-medium text-slate-800 dark:text-slate-200">
+              Node.js · TypeScript · Fastify
+            </dd>
+          </div>
+          <div
+            class="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-white/[0.06] dark:bg-[#0F172A]/70"
+          >
+            <dt class="text-[11px] text-slate-400 dark:text-slate-500">数据存储</dt>
+            <dd class="mt-0.5 text-xs font-medium text-slate-800 dark:text-slate-200">
+              内置 SQLite（node:sqlite）
+            </dd>
+          </div>
+        </dl>
       </section>
     </div>
         </div>

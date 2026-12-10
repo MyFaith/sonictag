@@ -5,7 +5,8 @@ export type SettingsSection =
   | 'organize'
   | 'naming'
   | 'scrapers'
-  | 'automation';
+  | 'automation'
+  | 'about';
 </script>
 
 <script setup lang="ts">
@@ -28,6 +29,7 @@ import {
   FileText,
   Sparkles,
   Bot,
+  Info,
 } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
 import { useLibraryStore } from '../stores/library';
@@ -185,6 +187,13 @@ const navGroups: NavGroup[] = [
         settingsSection: 'automation',
         label: '自动化',
         icon: Bot,
+      },
+      {
+        key: 'settings:about',
+        tab: 'settings',
+        settingsSection: 'about',
+        label: '关于',
+        icon: Info,
       },
     ],
   },
