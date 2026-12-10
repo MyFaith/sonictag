@@ -1,5 +1,6 @@
 import type { ScrapeCandidate, ScraperSourceId, TrackRecord } from '@sonictag/shared';
-import { fetchJson, tokenSimilarity } from './base.js';
+import { bilingualSimilarity, fetchJson, titleSimilarity } from './base.js';
+import { isPlaceholderTitle, parseTitleFromFileName } from '../pathMeta.js';
 
 export interface AlbumTrackEntry {
   sourceTrackId: string;
@@ -328,10 +329,10 @@ export function alignAlbumToLocalTracks(
 ): AlignedAlbumMatch | null {
   if (localTracks.length === 0 || release.tracks.length === 0) return null;
 
-  const albumSim = tokenSimilarity(expectedAlbum, release.albumTitle);
+  const albumSim = bilingualSimilarity(expectedAlbum, release.albumTitle);
   const artistSim =
     expectedArtists.length > 0
-      ? Math.max(...expectedArtists.map((a) => tokenSimilarity(a, release.albumArtist)))
+      ? Math.max(...expectedArtists.map((a) => bilingualSimilarity(a, release.albumArtist)))
       : 0.5;
 
   if (albumSim < 0.45) return null;
@@ -353,19 +354,44 @@ export function alignAlbumToLocalTracks(
     return a.fileName.localeCompare(b.fileName);
   });
 
+  // Compute all valid (localIdx, remoteIdx) pairs first and assign globally
+  // highest-scoring pairs first so an early track with a missing remote entry
+  // cannot steal another track's rightful match just by coincidental duration.
+  interface CandidatePair {
+    localIdx: number;
+    remoteIdx: number;
+    pairScore: number;
+  }
+  const candidatePairs: CandidatePair[] = [];
+
   for (let i = 0; i < orderedLocal.length; i++) {
     const local = orderedLocal[i];
     const localTrackNo = local.originalMeta.trackNumber;
     const localDiscNo = local.originalMeta.discNumber ?? 1;
     const localDur = local.originalMeta.duration;
-
-    let bestIdx = -1;
-    let bestPairScore = -1;
+    const effectiveLocalTitle = isPlaceholderTitle(local.originalMeta.title)
+      ? parseTitleFromFileName(local.fileName).title
+      : local.originalMeta.title?.trim() || '';
+    const hasMeaningfulTitle = Boolean(
+      effectiveLocalTitle && !isPlaceholderTitle(effectiveLocalTitle)
+    );
 
     for (let r = 0; r < release.tracks.length; r++) {
-      if (usedRemoteIndices.has(r)) continue;
       const remote = release.tracks[r];
       const remoteDiscNo = remote.discNumber ?? 1;
+      const titleSim = effectiveLocalTitle
+        ? titleSimilarity(effectiveLocalTitle, remote.title)
+        : 0;
+      const trackNoMatches = Boolean(
+        localTrackNo && remote.trackNumber === localTrackNo && localDiscNo === remoteDiscNo
+      );
+
+      // Never match a track with a real title (e.g. "長城") to a completely
+      // different remote title (e.g. "繼續沉醉") when the track number also differs.
+      if (hasMeaningfulTitle && titleSim < 0.25) {
+        if (localTrackNo && !trackNoMatches) continue;
+        if (!localTrackNo && r !== i) continue;
+      }
 
       let pairScore = 0;
       if (localTrackNo && remote.trackNumber === localTrackNo) {
@@ -382,44 +408,51 @@ export function alignAlbumToLocalTracks(
         else if (diff > 30) pairScore -= 25;
       }
 
-      const titleSim = tokenSimilarity(local.originalMeta.title || local.fileName, remote.title);
-      pairScore += Math.round(titleSim * 20);
+      pairScore += Math.round(titleSim * 45);
 
-      if (pairScore > bestPairScore) {
-        bestPairScore = pairScore;
-        bestIdx = r;
+      if (pairScore >= 55) {
+        candidatePairs.push({ localIdx: i, remoteIdx: r, pairScore });
       }
     }
+  }
 
-    if (bestIdx >= 0 && bestPairScore >= 45) {
-      usedRemoteIndices.add(bestIdx);
-      const remote = release.tracks[bestIdx];
-      alignedCount++;
-      const candScore = Math.max(
-        70,
-        Math.min(100, Math.round(albumSim * 30 + artistSim * 25 + Math.min(45, bestPairScore * 0.45)))
-      );
-      totalScore += candScore;
+  candidatePairs.sort((a, b) => b.pairScore - a.pairScore);
 
-      matches.set(local.id, {
-        id: `${release.sourceId}:album:${release.albumId}:${remote.sourceTrackId}`,
-        sourceId: release.sourceId,
-        sourceTrackId: remote.sourceTrackId,
-        score: candScore,
-        matchReason: '整张专辑音轨对齐',
-        title: remote.title,
-        artist: remote.artist,
-        albumArtist: release.albumArtist,
-        album: release.albumTitle,
-        year: release.year,
-        trackNumber: remote.trackNumber,
-        totalTracks: release.tracks.length,
-        discNumber: remote.discNumber,
-        genre: release.genre,
-        duration: remote.duration,
-        coverUrl: release.coverUrl,
-      });
+  const usedLocalIndices = new Set<number>();
+  for (const pair of candidatePairs) {
+    if (usedLocalIndices.has(pair.localIdx) || usedRemoteIndices.has(pair.remoteIdx)) {
+      continue;
     }
+    usedLocalIndices.add(pair.localIdx);
+    usedRemoteIndices.add(pair.remoteIdx);
+
+    const local = orderedLocal[pair.localIdx];
+    const remote = release.tracks[pair.remoteIdx];
+    alignedCount++;
+    const candScore = Math.max(
+      70,
+      Math.min(100, Math.round(albumSim * 30 + artistSim * 25 + Math.min(45, pair.pairScore * 0.45)))
+    );
+    totalScore += candScore;
+
+    matches.set(local.id, {
+      id: `${release.sourceId}:album:${release.albumId}:${remote.sourceTrackId}`,
+      sourceId: release.sourceId,
+      sourceTrackId: remote.sourceTrackId,
+      score: candScore,
+      matchReason: '整张专辑音轨对齐',
+      title: remote.title,
+      artist: remote.artist,
+      albumArtist: release.albumArtist,
+      album: release.albumTitle,
+      year: release.year,
+      trackNumber: remote.trackNumber,
+      totalTracks: release.tracks.length,
+      discNumber: remote.discNumber,
+      genre: release.genre,
+      duration: remote.duration,
+      coverUrl: release.coverUrl,
+    });
   }
 
   const coverage = alignedCount / localTracks.length;
@@ -434,6 +467,58 @@ export function alignAlbumToLocalTracks(
   return { release, confidence, matches };
 }
 
+export function pickBestAlignedAlbum(
+  localTracks: TrackRecord[],
+  releases: AlbumReleaseResult[],
+  expectedAlbum: string,
+  expectedArtists: string[],
+  enabledSources: ScraperSourceId[]
+): AlignedAlbumMatch | null {
+  const priorityIndex = new Map<ScraperSourceId, number>();
+  enabledSources.forEach((id, idx) => priorityIndex.set(id, idx));
+
+  const candidates: AlignedAlbumMatch[] = [];
+  for (const rel of releases) {
+    const aligned = alignAlbumToLocalTracks(localTracks, rel, expectedAlbum, expectedArtists);
+    if (aligned) {
+      candidates.push(aligned);
+    }
+  }
+  if (candidates.length === 0) return null;
+
+  const isBetter = (a: AlignedAlbumMatch, b: AlignedAlbumMatch): boolean => {
+    const aFull = a.matches.size === localTracks.length;
+    const bFull = b.matches.size === localTracks.length;
+    if (aFull !== bFull) return aFull;
+
+    if (aFull && bFull) {
+      const pa = priorityIndex.get(a.release.sourceId) ?? 99;
+      const pb = priorityIndex.get(b.release.sourceId) ?? 99;
+      if (pa !== pb) return pa < pb;
+      return a.confidence > b.confidence;
+    }
+
+    // Neither has 100% of tracks: prefer the one covering more tracks first
+    if (a.matches.size !== b.matches.size) {
+      return a.matches.size > b.matches.size;
+    }
+    const diff = a.confidence - b.confidence;
+    if (Math.abs(diff) > 2) return diff > 0;
+    const pa = priorityIndex.get(a.release.sourceId) ?? 99;
+    const pb = priorityIndex.get(b.release.sourceId) ?? 99;
+    if (pa !== pb) return pa < pb;
+    return diff > 0;
+  };
+
+  let best = candidates[0];
+  for (let i = 1; i < candidates.length; i++) {
+    if (isBetter(candidates[i], best)) {
+      best = candidates[i];
+    }
+  }
+  return best;
+}
+
 export async function findBestAlbumTracklistMatch(
   localTracks: TrackRecord[],
   expectedAlbum: string,
@@ -445,29 +530,48 @@ export async function findBestAlbumTracklistMatch(
     if (art.trim()) keywords.add(`${art.trim()} ${expectedAlbum.trim()}`);
   }
   if (keywords.size === 0) keywords.add(expectedAlbum.trim());
+  const keywordList = Array.from(keywords).slice(0, 2);
 
-  const releases: AlbumReleaseResult[] = [];
-  const enabled = new Set(enabledSources);
+  const searchers: Partial<
+    Record<ScraperSourceId, (kw: string) => Promise<AlbumReleaseResult[]>>
+  > = {
+    netease: searchNeteaseAlbums,
+    qq: searchQQAlbums,
+    itunes: (kw) => searchITunesAlbums(kw, 'hk'),
+  };
 
-  for (const kw of Array.from(keywords).slice(0, 2)) {
-    const tasks: Array<Promise<AlbumReleaseResult[]>> = [];
-    if (enabled.has('netease')) tasks.push(searchNeteaseAlbums(kw));
-    if (enabled.has('qq')) tasks.push(searchQQAlbums(kw));
-    if (enabled.has('itunes')) tasks.push(searchITunesAlbums(kw, 'hk'));
+  const allReleases: AlbumReleaseResult[] = [];
 
-    const settled = await Promise.all(tasks);
-    for (const list of settled) {
-      releases.push(...list);
+  // Query sources strictly in priority order; stop immediately as soon as a
+  // source can match 100% of the album tracks so the entire album stays on one source.
+  for (const sourceId of enabledSources) {
+    const searchFn = searchers[sourceId];
+    if (!searchFn) continue;
+
+    const perKeyword = await Promise.all(keywordList.map((kw) => searchFn(kw)));
+    const sourceReleases = perKeyword.flat();
+    if (sourceReleases.length === 0) continue;
+
+    allReleases.push(...sourceReleases);
+
+    const bestFromSource = pickBestAlignedAlbum(
+      localTracks,
+      sourceReleases,
+      expectedAlbum,
+      expectedArtists,
+      enabledSources
+    );
+    if (bestFromSource && bestFromSource.matches.size === localTracks.length) {
+      return bestFromSource;
     }
   }
 
-  let best: AlignedAlbumMatch | null = null;
-  for (const rel of releases) {
-    const aligned = alignAlbumToLocalTracks(localTracks, rel, expectedAlbum, expectedArtists);
-    if (aligned && (!best || aligned.confidence > best.confidence)) {
-      best = aligned;
-    }
-  }
-
-  return best;
+  // Fallback when no single source has 100% of tracks: pick the highest-coverage partial match
+  return pickBestAlignedAlbum(
+    localTracks,
+    allReleases,
+    expectedAlbum,
+    expectedArtists,
+    enabledSources
+  );
 }

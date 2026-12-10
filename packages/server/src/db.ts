@@ -615,6 +615,49 @@ export class AppDatabase {
     return (row?.preferred_source as ScraperSourceId) || null;
   }
 
+  getMaxDiscForAlbumGroup(albumGroupKey: string): number {
+    const rows = this.db
+      .prepare('SELECT original_meta, scraped_meta FROM tracks WHERE album_group_key = ?')
+      .all(albumGroupKey) as Array<{ original_meta: string; scraped_meta: string | null }>;
+    let maxDisc = 1;
+    for (const r of rows) {
+      try {
+        const orig = JSON.parse(r.original_meta) as { discNumber?: number };
+        const scr = r.scraped_meta ? (JSON.parse(r.scraped_meta) as { discNumber?: number }) : null;
+        const d = scr?.discNumber || orig?.discNumber || 1;
+        if (d > maxDisc) maxDisc = d;
+      } catch {
+        // ignore malformed row
+      }
+    }
+    return maxDisc;
+  }
+
+  getMajorityCoverUrlForAlbumGroup(albumGroupKey: string): string | undefined {
+    const rows = this.db
+      .prepare('SELECT original_meta, scraped_meta FROM tracks WHERE album_group_key = ?')
+      .all(albumGroupKey) as Array<{ original_meta: string; scraped_meta: string | null }>;
+    const counts = new Map<string, number>();
+    for (const r of rows) {
+      try {
+        const orig = JSON.parse(r.original_meta) as { coverUrl?: string };
+        const scr = r.scraped_meta ? (JSON.parse(r.scraped_meta) as { coverUrl?: string }) : null;
+        const url = (scr?.coverUrl || orig?.coverUrl || '').trim();
+        if (!url) continue;
+        counts.set(url, (counts.get(url) || 0) + 1);
+      } catch {
+        // ignore malformed row
+      }
+    }
+    if (counts.size === 0) return undefined;
+    return Array.from(counts.entries()).sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      const aArchive = a[0].includes('coverartarchive.org') ? 1 : 0;
+      const bArchive = b[0].includes('coverartarchive.org') ? 1 : 0;
+      return aArchive - bArchive;
+    })[0]?.[0];
+  }
+
   setAlbumPreferredSource(albumGroupKey: string, sourceId: ScraperSourceId): void {
     const now = new Date().toISOString();
     this.db

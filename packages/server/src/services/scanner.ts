@@ -6,6 +6,13 @@ import type { AppDatabase } from '../db.js';
 import { eventHub } from './events.js';
 import { activeTasks } from './activeTasks.js';
 import { parseSingleFileCue, type ParsedSingleFileCue } from './cue.js';
+import {
+  isDiscSubdir,
+  isPlaceholderAlbum,
+  isPlaceholderArtist,
+  isPlaceholderTitle,
+  parseMetadataFromPath,
+} from './pathMeta.js';
 
 export const AUDIO_EXTENSIONS = new Set([
   '.flac',
@@ -64,48 +71,6 @@ async function walkMediaFiles(rootDir: string): Promise<{
 }
 
 /**
- * Fallback heuristic parser when embedded tags are missing.
- */
-function parseFromFileName(filePath: string, sourceDir: string): Partial<TrackMetadata> {
-  const ext = path.extname(filePath);
-  const baseName = path.basename(filePath, ext).trim();
-  const relDir = path.dirname(path.relative(sourceDir, filePath));
-  const dirParts = relDir === '.' ? [] : relDir.split(path.sep).filter(Boolean);
-
-  let trackNumber: number | undefined;
-  let cleaned = baseName;
-
-  // Match leading track number: "01 - Title", "01. Title", "1-02 Title"
-  const trackMatch = cleaned.match(/^(?:\d+[-.])?(\d{1,2})\s*[-._\s]\s*(.+)$/);
-  if (trackMatch) {
-    trackNumber = parseInt(trackMatch[1], 10);
-    cleaned = trackMatch[2].trim();
-  }
-
-  let artist: string | undefined;
-  let title: string = cleaned;
-
-  // Match "Artist - Title"
-  const dashSplit = cleaned.split(/\s+-\s+/);
-  if (dashSplit.length >= 2) {
-    artist = dashSplit[0].trim();
-    title = dashSplit.slice(1).join(' - ').trim();
-  }
-
-  const album = dirParts.length >= 1 ? dirParts[dirParts.length - 1] : undefined;
-  if (!artist && dirParts.length >= 2) {
-    artist = dirParts[dirParts.length - 2];
-  }
-
-  return {
-    title: title || baseName,
-    artist,
-    album,
-    trackNumber,
-  };
-}
-
-/**
  * Newly scanned tracks always start as `pending_scrape` until scraped.
  * Only scraped tracks can transition to `pending_organize` and be organized.
  */
@@ -114,14 +79,21 @@ export function classifyInitialStatus(_meta: TrackMetadata, _hasEmbeddedTags: bo
 }
 
 function buildAlbumGroupKey(relativePath: string, meta: TrackMetadata): string {
-  const dir = path.dirname(relativePath).toLowerCase();
+  const normalizedDir = path.posix.dirname(relativePath.replace(/\\/g, '/'));
+  const dirSegments =
+    normalizedDir && normalizedDir !== '.' ? normalizedDir.split('/').filter(Boolean) : [];
+  const effectiveDir =
+    dirSegments.length >= 2 && isDiscSubdir(dirSegments[dirSegments.length - 1])
+      ? dirSegments.slice(0, -1).join('/').toLowerCase()
+      : normalizedDir.toLowerCase();
+
   const album = (meta.album || '').trim().toLowerCase();
   const albumArtist = (meta.albumArtist || meta.artist || '').trim().toLowerCase();
-  if (album && albumArtist) {
+  if (album && !isDiscSubdir(album) && albumArtist) {
     return `${albumArtist}::${album}`;
   }
-  if (dir && dir !== '.') {
-    return `dir::${dir}`;
+  if (effectiveDir && effectiveDir !== '.') {
+    return `dir::${effectiveDir}`;
   }
   return `single::${relativePath.toLowerCase()}`;
 }
@@ -355,10 +327,10 @@ export async function runIncrementalScan(db: AppDatabase): Promise<ScanResult> {
         hasEmbeddedTags = Boolean(c.title || c.artist || c.album);
 
         meta = {
-          title: c.title?.trim(),
-          artist: c.artist?.trim(),
-          albumArtist: c.albumartist?.trim(),
-          album: c.album?.trim(),
+          title: isPlaceholderTitle(c.title) ? undefined : c.title?.trim(),
+          artist: isPlaceholderArtist(c.artist) ? undefined : c.artist?.trim(),
+          albumArtist: isPlaceholderArtist(c.albumartist) ? undefined : c.albumartist?.trim(),
+          album: isPlaceholderAlbum(c.album) ? undefined : c.album?.trim(),
           year: c.year,
           trackNumber: c.track?.no ?? undefined,
           totalTracks: c.track?.of ?? undefined,
@@ -378,7 +350,7 @@ export async function runIncrementalScan(db: AppDatabase): Promise<ScanResult> {
         };
       }
 
-      const heuristic = parseFromFileName(filePath, settings.sourceDir);
+      const heuristic = parseMetadataFromPath(filePath, settings.sourceDir);
       const mergedMeta: TrackMetadata = {
         ...heuristic,
         ...Object.fromEntries(

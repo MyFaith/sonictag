@@ -383,10 +383,23 @@ function formatBytes(bytes: number): string {
                 <span v-if="cand.year"> ({{ cand.year }})</span>
               </p>
               <div class="mt-1.5 flex items-center justify-between gap-2">
-                <span class="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                  {{ SCRAPER_SOURCE_MAP[cand.sourceId]?.name || cand.sourceId }} ·
-                  {{ cand.matchReason }}
-                </span>
+                <div class="flex min-w-0 items-center gap-1.5">
+                  <span
+                    class="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-white/[0.08] dark:text-slate-200"
+                  >
+                    <span
+                      class="h-1.5 w-1.5 rounded-full"
+                      :style="{
+                        backgroundColor:
+                          SCRAPER_SOURCE_MAP[cand.sourceId]?.accentColor || '#EC4899',
+                      }"
+                    />
+                    {{ SCRAPER_SOURCE_MAP[cand.sourceId]?.name || cand.sourceId }}
+                  </span>
+                  <span class="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    {{ cand.matchReason }}
+                  </span>
+                </div>
                 <PopConfirm
                   title="确认采用此候选元数据？"
                   :description="`将使用「${cand.title} - ${cand.artist}」替换当前刮削标签与封面。`"

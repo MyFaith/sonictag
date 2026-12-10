@@ -107,7 +107,7 @@ export const api = {
 
   scrapeAll(trackIds?: string[]) {
     return request<{
-      result: { total: number; succeeded: number; failed: number };
+      queued: boolean;
       stats: LibraryStats;
     }>('/api/tracks/scrape-all', {
       method: 'POST',
@@ -129,9 +129,19 @@ export const api = {
     );
   },
 
+  undoOrganizeAll(trackIds?: string[]) {
+    return request<{
+      queued: boolean;
+      stats: LibraryStats;
+    }>('/api/tracks/undo-organize-all', {
+      method: 'POST',
+      body: JSON.stringify(trackIds ? { trackIds } : {}),
+    });
+  },
+
   organizeAll(trackIds?: string[]) {
     return request<{
-      result: { total: number; succeeded: number; failed: number };
+      queued: boolean;
       stats: LibraryStats;
     }>('/api/tracks/organize-all', {
       method: 'POST',

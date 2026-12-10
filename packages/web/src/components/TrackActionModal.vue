@@ -57,11 +57,11 @@ watch(
     const m = props.track.scrapedMeta || props.track.originalMeta;
     queryTitle.value = m.title || '';
     queryArtist.value = m.artist || '';
-    queryAlbum.value = '';
+    queryAlbum.value = m.album || '';
     initialQuery.value = {
       title: queryTitle.value.trim(),
       artist: queryArtist.value.trim(),
-      album: '',
+      album: queryAlbum.value.trim(),
     };
     if (
       preferredSource.value &&

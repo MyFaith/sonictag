@@ -66,8 +66,11 @@ export const useLibraryStore = defineStore('library', () => {
     () => isBatchScanning.value || isBatchScraping.value || isBatchOrganizing.value
   );
 
+  const settlingTrackActions = ref<Map<string, 'scrape' | 'organize'>>(new Map());
+
   function isTrackScraping(trackId: string): boolean {
     if (busyAction.value === `scrape:${trackId}`) return true;
+    if (settlingTrackActions.value.get(trackId) === 'scrape') return true;
     return activeTasks.value.some(
       (t) => t.type === 'scrape' && t.trackIds.includes(trackId)
     );
@@ -75,6 +78,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   function isTrackOrganizing(trackId: string): boolean {
     if (busyAction.value === `organize:${trackId}`) return true;
+    if (settlingTrackActions.value.get(trackId) === 'organize') return true;
     return activeTasks.value.some(
       (t) => t.type === 'organize' && t.trackIds.includes(trackId)
     );
@@ -107,6 +111,7 @@ export const useLibraryStore = defineStore('library', () => {
 
   async function fetchTracks() {
     loading.value = true;
+    const settlingSnapshot = Array.from(settlingTrackActions.value.keys());
     try {
       const res = await api.getTracks({
         status: statusFilter.value,
@@ -118,6 +123,13 @@ export const useLibraryStore = defineStore('library', () => {
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : '加载曲库失败');
     } finally {
+      if (settlingSnapshot.length > 0) {
+        const next = new Map(settlingTrackActions.value);
+        for (const id of settlingSnapshot) {
+          next.delete(id);
+        }
+        settlingTrackActions.value = next;
+      }
       loading.value = false;
     }
   }
@@ -264,20 +276,13 @@ export const useLibraryStore = defineStore('library', () => {
   }
 
   async function scrapeAll(trackIds?: string[]) {
-    busyAction.value = 'scrape-all';
     try {
       const res = await api.scrapeAll(trackIds);
       stats.value = res.stats;
-      await fetchTracks();
-      await fetchTasks();
-      pushToast(
-        'success',
-        `批量刮削完成：成功 ${res.result.succeeded} / ${res.result.total}`
-      );
+      await fetchActiveTasks();
+      pushToast('info', '已提交后台刮削任务，可继续操作其他目录');
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : '批量刮削失败');
-    } finally {
-      busyAction.value = null;
+      pushToast('error', err instanceof Error ? err.message : '提交刮削任务失败');
     }
   }
 
@@ -310,21 +315,25 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
 
+  async function undoOrganizeAll(trackIds?: string[]) {
+    try {
+      const res = await api.undoOrganizeAll(trackIds);
+      stats.value = res.stats;
+      await fetchActiveTasks();
+      pushToast('info', '已提交后台撤销任务，可继续操作其他目录');
+    } catch (err) {
+      pushToast('error', err instanceof Error ? err.message : '提交撤销任务失败');
+    }
+  }
+
   async function organizeAll(trackIds?: string[]) {
-    busyAction.value = 'organize-all';
     try {
       const res = await api.organizeAll(trackIds);
       stats.value = res.stats;
-      await fetchTracks();
-      await fetchTasks();
-      pushToast(
-        'success',
-        `批量整理完成：成功 ${res.result.succeeded} / ${res.result.total}`
-      );
+      await fetchActiveTasks();
+      pushToast('info', '已提交后台整理任务，可继续操作其他目录');
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : '批量整理失败');
-    } finally {
-      busyAction.value = null;
+      pushToast('error', err instanceof Error ? err.message : '提交整理任务失败');
     }
   }
 
@@ -365,6 +374,22 @@ export const useLibraryStore = defineStore('library', () => {
         }
       },
       (list) => {
+        const nextIds = new Set(list.map((t) => t.taskId));
+        const finishedTasks = activeTasks.value.filter(
+          (t) =>
+            (t.type === 'scrape' || t.type === 'organize') &&
+            !nextIds.has(t.taskId)
+        );
+        if (finishedTasks.length > 0) {
+          const nextSettling = new Map(settlingTrackActions.value);
+          for (const t of finishedTasks) {
+            for (const trackId of t.trackIds) {
+              nextSettling.set(trackId, t.type as 'scrape' | 'organize');
+            }
+          }
+          settlingTrackActions.value = nextSettling;
+          fetchTracks();
+        }
         activeTasks.value = list;
       }
     );
@@ -405,6 +430,7 @@ export const useLibraryStore = defineStore('library', () => {
     scrapeAll,
     organizeOne,
     undoOrganizeOne,
+    undoOrganizeAll,
     organizeAll,
     toggleChecked,
     toggleAllChecked,

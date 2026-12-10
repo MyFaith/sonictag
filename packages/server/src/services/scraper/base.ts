@@ -108,11 +108,109 @@ export function tokenSimilarity(a?: string, b?: string): number {
   return union === 0 ? 0 : inter / union;
 }
 
+const VERSION_TAG_RE =
+  /\b(live|remix|remaster(?:ed)?|acoustic|instrumental|karaoke|demo|dj|edit|mix|version|ver|ost|cantonese|mandarin|japanese|english|radio)\b|伴奏|纯音乐|合唱|现场|重制|粤语|国语|日语|版/gi;
+
+const YEAR_OR_FORMAT_RE = /^(?:\d{4}|flac|wav|mp3|ape|dsd|aac|alac|sacd|hi-res|\d+bit)$/i;
+
+function splitParentheticalParts(str: string): { main: string; inners: string[] } {
+  const inners: string[] = [];
+  const main = str
+    .replace(/[\[(【（]([^\]\)】）]+)[\])】）]/g, (_m, inner: string) => {
+      const trimmed = inner.trim();
+      if (trimmed) inners.push(trimmed);
+      return ' ';
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { main, inners };
+}
+
+/**
+ * Bilingual-aware similarity for artist & album names such as
+ * "Jay Chou (周杰倫)" vs "周杰伦" or "Huo Yuan Chia (霍元甲)" vs "霍元甲".
+ */
+export function bilingualSimilarity(a?: string, b?: string): number {
+  const direct = tokenSimilarity(a, b);
+  if (!a || !b) return direct;
+
+  const pa = splitParentheticalParts(a);
+  const pb = splitParentheticalParts(b);
+  const partsA = [pa.main, ...pa.inners.filter((s) => !YEAR_OR_FORMAT_RE.test(s))].filter(Boolean);
+  const partsB = [pb.main, ...pb.inners.filter((s) => !YEAR_OR_FORMAT_RE.test(s))].filter(Boolean);
+
+  let best = direct;
+  for (const sa of partsA) {
+    for (const sb of partsB) {
+      const sim = tokenSimilarity(sa, sb);
+      const adjusted = sim >= 0.99 ? 0.98 : sim * 0.95;
+      if (adjusted > best) best = adjusted;
+    }
+  }
+  return best;
+}
+
+/**
+ * Version-aware title similarity that compares core titles separately from
+ * parenthetical version tags like "(Cantonese Live Version)" vs "(Live)".
+ */
+export function titleSimilarity(queryTitle?: string, candidateTitle?: string): number {
+  const direct = tokenSimilarity(queryTitle, candidateTitle);
+  if (!queryTitle || !candidateTitle) return direct;
+
+  const pa = splitParentheticalParts(queryTitle);
+  const pb = splitParentheticalParts(candidateTitle);
+  const coreA = pa.main || queryTitle;
+  const coreB = pb.main || candidateTitle;
+  const coreSim = tokenSimilarity(coreA, coreB);
+
+  if (coreSim < 0.6) {
+    return Math.max(direct, coreSim);
+  }
+
+  const extractVersionTags = (s: string): Set<string> => {
+    const tags = new Set<string>();
+    const matches = s.toLowerCase().match(VERSION_TAG_RE);
+    if (matches) {
+      for (const m of matches) {
+        if (
+          m === 'ver' ||
+          m === 'version' ||
+          m === 'cantonese' ||
+          m === 'mandarin' ||
+          m === 'japanese' ||
+          m === 'english'
+        ) {
+          continue;
+        }
+        tags.add(m);
+      }
+    }
+    return tags;
+  };
+
+  const tagsA = extractVersionTags(queryTitle);
+  const tagsB = extractVersionTags(candidateTitle);
+
+  let versionFactor = 1;
+  if (tagsA.size > 0 && tagsB.size > 0) {
+    let shared = 0;
+    for (const t of tagsA) {
+      if (tagsB.has(t)) shared++;
+    }
+    versionFactor = shared > 0 ? 1 : 0.9;
+  } else if (tagsA.size > 0 || tagsB.size > 0) {
+    versionFactor = 0.92;
+  }
+
+  return Math.max(direct, coreSim * versionFactor);
+}
+
 export function scoreCandidate(
   query: ScrapeQuery,
   candidate: Pick<ScrapeCandidate, 'title' | 'artist' | 'album' | 'duration'>
 ): { score: number; reason: string } {
-  const titleSim = tokenSimilarity(query.title, candidate.title);
+  const titleSim = titleSimilarity(query.title, candidate.title);
 
   const artistTerms = [query.artist, ...(query.artistAliases || [])].filter(
     (v): v is string => Boolean(v?.trim())
@@ -120,14 +218,17 @@ export function scoreCandidate(
   let artistSim = 0.6;
   if (artistTerms.length > 0) {
     artistSim = candidate.artist
-      ? Math.max(...artistTerms.map((term) => tokenSimilarity(term, candidate.artist)))
+      ? Math.max(...artistTerms.map((term) => bilingualSimilarity(term, candidate.artist)))
       : 0;
   }
 
   const hasQueryAlbum = Boolean(query.album?.trim());
   const hasCandidateAlbum = Boolean(candidate.album?.trim());
-  const albumSim =
-    hasQueryAlbum && hasCandidateAlbum ? tokenSimilarity(query.album, candidate.album) : 0.5;
+  const albumSim = hasQueryAlbum
+    ? hasCandidateAlbum
+      ? bilingualSimilarity(query.album, candidate.album)
+      : 0
+    : 0.5;
 
   let durationBonus = 0;
   if (query.duration && candidate.duration) {
@@ -140,12 +241,20 @@ export function scoreCandidate(
   let rawScore: number;
   if (hasQueryAlbum) {
     rawScore = titleSim * 44 + artistSim * 26 + albumSim * 22 + durationBonus;
-    // Penalize clear album mismatch so we don't early-exit on compilation/other-album hits
-    if (hasCandidateAlbum && albumSim < 0.35) {
+    if (!hasCandidateAlbum) {
+      // Do not let album-less singles beat an actual album match
+      rawScore -= 6;
+    } else if (albumSim < 0.35) {
+      // Penalize clear album mismatch so we don't early-exit on compilation/other-album hits
       rawScore -= 14;
     }
   } else {
     rawScore = titleSim * 52 + artistSim * 28 + albumSim * 14 + durationBonus;
+  }
+
+  // Strongly penalize clear title mismatch when title was specified in query
+  if (query.title?.trim() && titleSim < 0.25) {
+    rawScore -= 35;
   }
 
   // Strongly penalize clear artist mismatch when artist was specified in query
@@ -169,8 +278,5 @@ export function scoreCandidate(
 }
 
 export function buildSearchKeyword(query: ScrapeQuery): string {
-  if (query.searchWithAlbum && query.album) {
-    return [query.title, query.album, query.artist].filter(Boolean).join(' ').trim();
-  }
-  return [query.title, query.artist].filter(Boolean).join(' ').trim();
+  return [query.title, query.artist, query.album].filter(Boolean).join(' ').trim();
 }

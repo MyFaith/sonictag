@@ -15,7 +15,9 @@ export const TEMPLATE_VARIABLES: TemplateVariableDef[] = [
   { token: '{year}', label: '发行年份', example: '2001', description: '4位发行年份' },
   { token: '{track}', label: '音轨号', example: '1', description: '专辑内音轨序号' },
   { token: '{track2}', label: '两位音轨号', example: '01', description: '补零后的两位音轨序号' },
-  { token: '{disc}', label: '碟片号', example: '1', description: '多碟专辑的碟片编号' },
+  { token: '{disc}', label: '碟片号', example: '1', description: '多碟专辑的碟片编号（固定输出数字）' },
+  { token: '{discPrefix}', label: '智能碟号前缀', example: '1-', description: '多碟专辑自动输出 1-、2-，单碟留空' },
+  { token: '{discDir}', label: '智能碟片目录', example: 'CD1', description: '多碟专辑自动输出 CD1、CD2，单碟留空不建目录' },
   { token: '{genre}', label: '流派', example: 'Pop', description: '音乐风格/流派' },
   { token: '{format}', label: '音频格式', example: 'FLAC', description: '大写扩展名（FLAC / MP3 等）' },
 ];
@@ -31,19 +33,25 @@ export const TEMPLATE_PRESETS: TemplatePreset[] = [
   {
     id: 'plex-navidrome',
     name: 'Navidrome / Plex 标准',
-    pathTemplate: '{albumArtist}/{album} ({year})/{track2} - {title}',
-    description: '按专辑艺术家与专辑年份分目录，最推荐的媒体库结构',
+    pathTemplate: '{albumArtist}/{album} ({year})/{discPrefix}{track2} - {title}',
+    description: '单碟不带前缀，多碟自动加 1-01 前缀，媒体库识别最稳',
+  },
+  {
+    id: 'multi-disc-subdir',
+    name: '多碟分目录 (CD1/CD2)',
+    pathTemplate: '{albumArtist}/{album} ({year})/{discDir}/{track2} - {title}',
+    description: '单碟不建子目录，多碟自动分入 CD1 / CD2 子目录',
   },
   {
     id: 'artist-album-full',
     name: '经典完整命名',
     pathTemplate: '{albumArtist}/{year} - {album}/{disc}-{track2}. {artist} - {title}',
-    description: '适合多碟专辑与合辑，年份前缀方便按时间排序',
+    description: '固定带碟号与年份前缀，适合合辑与多碟典藏归档',
   },
   {
     id: 'genre-grouped',
     name: '按流派分类',
-    pathTemplate: '{genre}/{albumArtist}/{album}/{track2} {title}',
+    pathTemplate: '{genre}/{albumArtist}/{album}/{discPrefix}{track2} {title}',
     description: '顶层按音乐流派归档，适合跨风格大型曲库',
   },
   {
@@ -55,7 +63,7 @@ export const TEMPLATE_PRESETS: TemplatePreset[] = [
 ];
 
 export const DEFAULT_FOLDER_TEMPLATE = '{albumArtist}/{album} ({year})';
-export const DEFAULT_FILE_TEMPLATE = '{track2} - {title}';
+export const DEFAULT_FILE_TEMPLATE = '{discPrefix}{track2} - {title}';
 export const DEFAULT_PATH_TEMPLATE = `${DEFAULT_FOLDER_TEMPLATE}/${DEFAULT_FILE_TEMPLATE}`;
 
 /**
@@ -87,6 +95,8 @@ function buildVariableMap(meta: TrackMetadata, ext: string): Record<string, stri
   const genre = (meta.genre || '').trim() || 'Unknown Genre';
   const cleanExt = ext.replace(/^\./, '').toUpperCase() || 'AUDIO';
 
+  const isMultiDisc = Boolean((meta.totalDiscs && meta.totalDiscs > 1) || discNum > 1);
+
   return {
     albumArtist,
     artist,
@@ -96,6 +106,8 @@ function buildVariableMap(meta: TrackMetadata, ext: string): Record<string, stri
     track: String(trackNum),
     track2: String(trackNum).padStart(2, '0'),
     disc: String(discNum),
+    discPrefix: isMultiDisc ? `${discNum}-` : '',
+    discDir: isMultiDisc ? `CD${discNum}` : '',
     genre,
     format: cleanExt,
   };
@@ -104,7 +116,9 @@ function buildVariableMap(meta: TrackMetadata, ext: string): Record<string, stri
 function replaceVariables(template: string, vars: Record<string, string>): string {
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_match, key: string) => {
     if (!(key in vars)) return '';
-    return sanitizePathSegment(vars[key], 'Unknown');
+    const val = vars[key];
+    if (!val) return '';
+    return sanitizePathSegment(val, 'Unknown');
   });
 }
 
@@ -141,7 +155,10 @@ export function renderPathTemplate(
   const rawFileSegment = effectiveSegments[effectiveSegments.length - 1];
 
   const folderSegments = rawFolderSegments
-    .map((seg) => sanitizePathSegment(replaceVariables(seg, vars), 'Unknown'))
+    .map((seg) => {
+      const replaced = replaceVariables(seg, vars).trim();
+      return replaced ? sanitizePathSegment(replaced, 'Unknown') : '';
+    })
     .filter(Boolean);
 
   const rawFile = replaceVariables(rawFileSegment, vars);

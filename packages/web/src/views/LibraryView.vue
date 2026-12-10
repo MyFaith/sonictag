@@ -4,6 +4,7 @@ import {
   RefreshCw,
   Sparkles,
   FolderOutput,
+  Undo2,
   Search,
   Loader2,
   FolderCog,
@@ -82,6 +83,11 @@ const checkedOrganizableIds = computed(() =>
     )
     .map((t) => t.id)
 );
+const checkedUndoableIds = computed(() =>
+  library.tracks
+    .filter((t) => library.checkedIds.has(t.id) && t.status === 'organized')
+    .map((t) => t.id)
+);
 
 async function handleBatchScrape() {
   if (checkedCount.value > 0) {
@@ -102,6 +108,19 @@ async function handleBatchOrganize() {
     library.clearChecked();
   } else {
     await library.organizeAll();
+  }
+}
+
+async function handleBatchUndoOrganize() {
+  if (checkedCount.value > 0) {
+    if (checkedUndoableIds.value.length === 0) {
+      library.pushToast('info', '已选曲目中暂无已整理的曲目');
+      return;
+    }
+    await library.undoOrganizeAll(checkedUndoableIds.value);
+    library.clearChecked();
+  } else {
+    await library.undoOrganizeAll();
   }
 }
 </script>
@@ -125,12 +144,12 @@ async function handleBatchOrganize() {
           description="将增量扫描源目录中新增或变更的音频文件，并自动展开整轨 CUE。"
           confirm-text="开始扫描"
           variant="primary"
-          :disabled="library.hasAnyBatchTask"
+          :disabled="library.isBatchScanning"
           @confirm="library.scan()"
         >
           <button
             type="button"
-            :disabled="library.hasAnyBatchTask"
+            :disabled="library.isBatchScanning"
             class="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/[0.12] dark:bg-[#192134] dark:text-white dark:hover:bg-[#222D45]"
           >
             <RefreshCw
@@ -150,32 +169,20 @@ async function handleBatchOrganize() {
           description="将按刮削源优先级自动匹配标签、专辑封面与歌词。"
           confirm-text="开始刮削"
           variant="primary"
-          :disabled="
-            library.hasAnyBatchTask ||
-            (checkedCount === 0 && library.stats.pendingScrape === 0)
-          "
+          :disabled="checkedCount === 0 && library.stats.pendingScrape === 0"
           @confirm="handleBatchScrape"
         >
           <button
             type="button"
-            :disabled="
-              library.hasAnyBatchTask ||
-              (checkedCount === 0 && library.stats.pendingScrape === 0)
-            "
+            :disabled="checkedCount === 0 && library.stats.pendingScrape === 0"
             class="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#DB2777] px-3.5 text-sm font-medium text-white transition-colors hover:bg-[#BE185D] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-[#EC4899] dark:text-black dark:hover:bg-[#F472B6]"
           >
-            <Loader2
-              v-if="library.isBatchScraping"
-              class="h-4 w-4 animate-spin"
-            />
-            <Sparkles v-else class="h-4 w-4" />
+            <Sparkles class="h-4 w-4" />
             <span>
               {{
-                library.isBatchScraping
-                  ? '正在刮削...'
-                  : checkedCount > 0
-                    ? `刮削已选 (${checkedCount})`
-                    : `一键刮削 (${library.stats.pendingScrape})`
+                checkedCount > 0
+                  ? `刮削已选 (${checkedCount})`
+                  : `一键刮削 (${library.stats.pendingScrape})`
               }}
             </span>
           </button>
@@ -191,35 +198,59 @@ async function handleBatchOrganize() {
           confirm-text="开始整理"
           variant="info"
           :disabled="
-            library.hasAnyBatchTask ||
-            (checkedCount > 0
+            checkedCount > 0
               ? checkedOrganizableIds.length === 0
-              : library.stats.pendingOrganize === 0)
+              : library.stats.pendingOrganize === 0
           "
           @confirm="handleBatchOrganize"
         >
           <button
             type="button"
             :disabled="
-              library.hasAnyBatchTask ||
-              (checkedCount > 0
+              checkedCount > 0
                 ? checkedOrganizableIds.length === 0
-                : library.stats.pendingOrganize === 0)
+                : library.stats.pendingOrganize === 0
             "
             class="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#2563EB] px-3.5 text-sm font-medium text-white transition-colors hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-[#3B82F6]"
           >
-            <Loader2
-              v-if="library.isBatchOrganizing"
-              class="h-4 w-4 animate-spin"
-            />
-            <FolderOutput v-else class="h-4 w-4" />
+            <FolderOutput class="h-4 w-4" />
             <span>
               {{
-                library.isBatchOrganizing
-                  ? '正在整理...'
-                  : checkedCount > 0
-                    ? `整理已选 (${checkedOrganizableIds.length})`
-                    : `一键整理 (${library.stats.pendingOrganize})`
+                checkedCount > 0
+                  ? `整理已选 (${checkedOrganizableIds.length})`
+                  : `一键整理 (${library.stats.pendingOrganize})`
+              }}
+            </span>
+          </button>
+        </PopConfirm>
+
+        <PopConfirm
+          v-if="
+            checkedUndoableIds.length > 0 ||
+            (checkedCount === 0 &&
+              library.statusFilter === 'organized' &&
+              library.stats.organized > 0)
+          "
+          :title="
+            checkedCount > 0
+              ? `确认撤销已选的 ${checkedUndoableIds.length} 首已整理曲目？`
+              : `确认一键撤销全部 ${library.stats.organized} 首已整理曲目？`
+          "
+          description="将清理整理目录中的对应产物（移动模式将还原至源目录）并回到待整理状态。"
+          confirm-text="确认撤销"
+          variant="warning"
+          @confirm="handleBatchUndoOrganize"
+        >
+          <button
+            type="button"
+            class="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 text-sm font-medium text-amber-800 transition-colors hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25"
+          >
+            <Undo2 class="h-4 w-4" />
+            <span>
+              {{
+                checkedCount > 0
+                  ? `撤销已选 (${checkedUndoableIds.length})`
+                  : `一键撤销 (${library.stats.organized})`
               }}
             </span>
           </button>
@@ -328,7 +359,7 @@ async function handleBatchOrganize() {
     <div
       v-else
       :class="[
-        'grid min-h-0 flex-1 gap-5',
+        'relative grid min-h-0 flex-1 gap-5',
         library.selectedTrack ? 'xl:grid-cols-[minmax(0,1fr)_400px]' : 'grid-cols-1',
       ]"
     >

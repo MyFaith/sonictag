@@ -15,6 +15,7 @@ import {
 import {
   organizeBatchTracks,
   organizeSingleTrack,
+  undoOrganizeBatchTracks,
   undoOrganizeTrack,
 } from '../services/organizer.js';
 
@@ -107,15 +108,11 @@ export function registerTrackRoutes(app: FastifyInstance, db: AppDatabase): void
 
   app.post<{
     Body: { trackIds?: string[] };
-  }>('/api/tracks/scrape-all', async (req, reply) => {
-    try {
-      const result = await scrapeBatchTracks(db, req.body?.trackIds);
-      return { result, stats: db.getLibraryStats() };
-    } catch (err) {
-      return reply.code(400).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+  }>('/api/tracks/scrape-all', async (req) => {
+    void scrapeBatchTracks(db, req.body?.trackIds).catch((err) => {
+      console.error('[SonicTag] Background scrapeBatchTracks failed:', err);
+    });
+    return { queued: true, stats: db.getLibraryStats() };
   });
 
   app.post<{ Params: { id: string } }>('/api/tracks/:id/organize', async (req, reply) => {
@@ -142,14 +139,19 @@ export function registerTrackRoutes(app: FastifyInstance, db: AppDatabase): void
 
   app.post<{
     Body: { trackIds?: string[] };
-  }>('/api/tracks/organize-all', async (req, reply) => {
-    try {
-      const result = await organizeBatchTracks(db, req.body?.trackIds);
-      return { result, stats: db.getLibraryStats() };
-    } catch (err) {
-      return reply.code(400).send({
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+  }>('/api/tracks/organize-all', async (req) => {
+    void organizeBatchTracks(db, req.body?.trackIds).catch((err) => {
+      console.error('[SonicTag] Background organizeBatchTracks failed:', err);
+    });
+    return { queued: true, stats: db.getLibraryStats() };
+  });
+
+  app.post<{
+    Body: { trackIds?: string[] };
+  }>('/api/tracks/undo-organize-all', async (req) => {
+    void undoOrganizeBatchTracks(db, req.body?.trackIds).catch((err) => {
+      console.error('[SonicTag] Background undoOrganizeBatchTracks failed:', err);
+    });
+    return { queued: true, stats: db.getLibraryStats() };
   });
 }

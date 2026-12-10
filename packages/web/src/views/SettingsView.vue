@@ -998,34 +998,18 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
         </div>
       </section>
 
-      <!-- 4B: Scraper Sources Priority & Same-Album Affinity -->
+      <!-- 4B: Scraper Sources Priority -->
       <section
         class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
       >
-        <div class="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h3 class="text-base font-semibold text-slate-900 dark:text-white">
-              刮削源优先级与同专辑一致性
-            </h3>
+        <div>
+          <h3 class="text-base font-semibold text-slate-900 dark:text-white">
+            刮削源优先级
+          </h3>
           <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            调整国内与海外音乐数据库的匹配顺序，启用或禁用特定数据源
+            调整国内与海外音乐数据库的匹配顺序，启用或禁用特定数据源；批量刮削整张专辑时将自动优先使用同一刮削源并统一专辑信息
           </p>
         </div>
-
-        <div
-          class="flex cursor-pointer items-center gap-2 rounded-xl border border-pink-200 bg-pink-50 px-3 py-2 text-xs font-medium text-pink-800 dark:border-[#EC4899]/30 dark:bg-[#EC4899]/10 dark:text-pink-200"
-          @click="form.preferSameAlbumSource = !form.preferSameAlbumSource"
-        >
-          <Sparkles class="h-4 w-4 text-[#DB2777] dark:text-[#EC4899]" />
-          <span>同专辑优先使用同一刮削源</span>
-          <CustomCheckbox
-            v-model="form.preferSameAlbumSource"
-            aria-label="同专辑优先使用同一刮削源"
-            class="ml-1"
-            @click.stop
-          />
-        </div>
-      </div>
 
       <div class="mt-4 space-y-2">
         <div

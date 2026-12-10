@@ -15,8 +15,9 @@ import {
   inferAlbumFromRelativePath,
   inferArtistFromRelativePath,
 } from './services/scraper/manager.js';
-import { alignAlbumToLocalTracks } from './services/scraper/albumSearch.js';
+import { alignAlbumToLocalTracks, pickBestAlignedAlbum } from './services/scraper/albumSearch.js';
 import { resolveAiEndpoint } from './services/ai.js';
+import { parseMetadataFromPath, resolveEffectiveQueryMeta } from './services/pathMeta.js';
 import { getCurrentVersion } from './services/version.js';
 
 function sha256(buf: Buffer): string {
@@ -62,6 +63,36 @@ test('renderPathTemplate renders variables, supports flat paths, and sanitizes i
   );
   assert.deepEqual(flat.folderSegments, []);
   assert.equal(flat.relativePath, '周杰伦 - 晴天.mp3');
+
+  // Single-disc omits {discPrefix} and {discDir}
+  const singlePrefix = renderPathTemplate(
+    '{albumArtist}/{album} ({year})/{discPrefix}{track2} - {title}',
+    { albumArtist: '周杰伦', album: '范特西', year: 2001, trackNumber: 1, discNumber: 1, totalDiscs: 1, title: '爱在西元前' },
+    '.flac'
+  );
+  assert.equal(singlePrefix.relativePath, '周杰伦/范特西 (2001)/01 - 爱在西元前.flac');
+
+  const singleDir = renderPathTemplate(
+    '{albumArtist}/{album} ({year})/{discDir}/{track2} - {title}',
+    { albumArtist: '周杰伦', album: '范特西', year: 2001, trackNumber: 1, discNumber: 1, totalDiscs: 1, title: '爱在西元前' },
+    '.flac'
+  );
+  assert.equal(singleDir.relativePath, '周杰伦/范特西 (2001)/01 - 爱在西元前.flac');
+
+  // Multi-disc includes {discPrefix} and {discDir}
+  const multiPrefix = renderPathTemplate(
+    '{albumArtist}/{album} ({year})/{discPrefix}{track2} - {title}',
+    { albumArtist: '陶喆', album: '黑色柳丁', year: 2002, trackNumber: 1, discNumber: 2, totalDiscs: 2, title: '讨厌红楼梦' },
+    '.flac'
+  );
+  assert.equal(multiPrefix.relativePath, '陶喆/黑色柳丁 (2002)/2-01 - 讨厌红楼梦.flac');
+
+  const multiDir = renderPathTemplate(
+    '{albumArtist}/{album} ({year})/{discDir}/{track2} - {title}',
+    { albumArtist: '陶喆', album: '黑色柳丁', year: 2002, trackNumber: 1, discNumber: 2, totalDiscs: 2, title: '讨厌红楼梦' },
+    '.flac'
+  );
+  assert.equal(multiDir.relativePath, '陶喆/黑色柳丁 (2002)/CD2/01 - 讨厌红楼梦.flac');
 });
 
 test('incremental scan + manual metadata + PT-safe hardlink & copy organize workflow', async () => {
@@ -483,9 +514,8 @@ test('inferAlbumFromRelativePath and buildSearchKeyword handle folder hints and 
       title: '全是爱',
       artist: 'Beyond',
       album: '海阔天空',
-      searchWithAlbum: true,
     }),
-    '全是爱 海阔天空 Beyond'
+    '全是爱 Beyond 海阔天空'
   );
   assert.equal(
     inferArtistFromRelativePath('Alan Tam - Good Time sacd 24-88 flac/01.flac'),
@@ -530,6 +560,58 @@ test('scraper scoring: penalizes mismatched artist and recognizes dynamic artist
     }
   );
   assert.equal(aliasArtist.score, 100);
+
+  const wrongTitleSameAlbum = scoreCandidate(
+    {
+      title: '長城',
+      artist: 'Beyond',
+      album: '繼續革命',
+      duration: 290,
+    },
+    {
+      title: '可否冲破',
+      artist: 'BEYOND',
+      album: '继续革命',
+      duration: 287,
+    }
+  );
+  assert.ok(
+    wrongTitleSameAlbum.score < 55,
+    `expected wrong-title same-album score < 55, got ${wrongTitleSameAlbum.score}`
+  );
+
+  const liveAlbumHit = scoreCandidate(
+    {
+      title: '獻世 (Cantonese Live Version)',
+      artist: 'Jay Chou (周杰倫)',
+      album: 'Huo Yuan Chia (霍元甲)',
+      duration: 274,
+    },
+    {
+      title: '献世 (Live)',
+      artist: '周杰伦',
+      album: '霍元甲',
+      duration: 274,
+    }
+  );
+  const albumlessSingle = scoreCandidate(
+    {
+      title: '獻世 (Cantonese Live Version)',
+      artist: 'Jay Chou (周杰倫)',
+      album: 'Huo Yuan Chia (霍元甲)',
+      duration: 274,
+    },
+    {
+      title: '献世',
+      artist: '周杰伦',
+      album: undefined,
+      duration: 259,
+    }
+  );
+  assert.ok(
+    liveAlbumHit.score >= 90 && liveAlbumHit.score > albumlessSingle.score,
+    `expected live album hit (${liveAlbumHit.score}) >= 90 and > albumless single (${albumlessSingle.score})`
+  );
 });
 
 test('alignAlbumToLocalTracks aligns English-titled tracks to Chinese album by trackNumber and duration', () => {
@@ -592,6 +674,126 @@ test('alignAlbumToLocalTracks aligns English-titled tracks to Chinese album by t
   assert.equal(aligned.matches.get('t3')?.title, '正能量');
 });
 
+test('alignAlbumToLocalTracks does not steal another track by duration when remote track is missing', () => {
+  const makeTrack = (id: string, title: string, trackNumber: number, duration: number) => ({
+    id,
+    sourcePath: `/music/Beyond - 繼續革命/${trackNumber}. ${title}.flac`,
+    relativePath: `Beyond - 繼續革命/${trackNumber}. ${title}.flac`,
+    fileName: `${trackNumber}. ${title}.flac`,
+    ext: '.flac',
+    fileSize: 1000,
+    mtimeMs: 1000,
+    status: 'pending_scrape' as const,
+    originalMeta: { title, artist: 'Beyond', album: '繼續革命', trackNumber, discNumber: 1, duration },
+    scrapedMeta: null,
+    matchedSource: null,
+    albumGroupKey: 'beyond::繼續革命',
+    targetPath: null,
+    organizedAt: null,
+    organizeMode: null,
+    lastError: null,
+    candidates: [],
+    createdAt: '',
+    updatedAt: '',
+  });
+
+  const localTracks = [
+    makeTrack('t1', '長城', 1, 290),
+    makeTrack('t2', '農民', 2, 316),
+    makeTrack('t9', '繼續沉醉', 9, 288),
+  ];
+
+  const aligned = alignAlbumToLocalTracks(
+    localTracks,
+    {
+      sourceId: 'netease',
+      albumId: '34238',
+      albumTitle: '继续革命',
+      albumArtist: 'Beyond',
+      year: 1992,
+      tracks: [
+        // Track 1 (长城) is missing on remote
+        { sourceTrackId: 's2', title: '农民', artist: 'Beyond', trackNumber: 2, duration: 317 },
+        { sourceTrackId: 's9', title: '继续沉醉', artist: 'Beyond', trackNumber: 9, duration: 288 },
+      ],
+    },
+    '繼續革命',
+    ['Beyond']
+  );
+
+  assert.ok(aligned);
+  assert.equal(aligned.matches.get('t1'), undefined);
+  assert.equal(aligned.matches.get('t2')?.title, '农民');
+  assert.equal(aligned.matches.get('t9')?.title, '继续沉醉');
+});
+
+test('pickBestAlignedAlbum prefers a lower-priority source with 100% track coverage over partial higher-priority source', () => {
+  const makeTrack = (id: string, title: string, trackNumber: number, duration: number) => ({
+    id,
+    sourcePath: `/music/Beyond - 繼續革命/${trackNumber}. ${title}.flac`,
+    relativePath: `Beyond - 繼續革命/${trackNumber}. ${title}.flac`,
+    fileName: `${trackNumber}. ${title}.flac`,
+    ext: '.flac',
+    fileSize: 1000,
+    mtimeMs: 1000,
+    status: 'pending_scrape' as const,
+    originalMeta: { title, artist: 'Beyond', album: '繼續革命', trackNumber, discNumber: 1, duration },
+    scrapedMeta: null,
+    matchedSource: null,
+    albumGroupKey: 'beyond::繼續革命',
+    targetPath: null,
+    organizedAt: null,
+    organizeMode: null,
+    lastError: null,
+    candidates: [],
+    createdAt: '',
+    updatedAt: '',
+  });
+
+  const localTracks = [
+    makeTrack('t1', '長城', 1, 290),
+    makeTrack('t2', '農民', 2, 316),
+    makeTrack('t9', '繼續沉醉', 9, 288),
+  ];
+
+  const picked = pickBestAlignedAlbum(
+    localTracks,
+    [
+      {
+        sourceId: 'netease',
+        albumId: '34238',
+        albumTitle: '继续革命',
+        albumArtist: 'Beyond',
+        year: 1992,
+        tracks: [
+          { sourceTrackId: 'n2', title: '农民', artist: 'Beyond', trackNumber: 2, duration: 317 },
+          { sourceTrackId: 'n9', title: '继续沉醉', artist: 'Beyond', trackNumber: 9, duration: 288 },
+        ],
+      },
+      {
+        sourceId: 'itunes',
+        albumId: '1705353849',
+        albumTitle: '繼續革命',
+        albumArtist: 'Beyond',
+        year: 1992,
+        tracks: [
+          { sourceTrackId: 'i1', title: '長城', artist: 'Beyond', trackNumber: 1, duration: 291 },
+          { sourceTrackId: 'i2', title: '農民', artist: 'Beyond', trackNumber: 2, duration: 317 },
+          { sourceTrackId: 'i9', title: '繼續沉醉', artist: 'Beyond', trackNumber: 9, duration: 288 },
+        ],
+      },
+    ],
+    '繼續革命',
+    ['Beyond'],
+    ['netease', 'qq', 'itunes']
+  );
+
+  assert.ok(picked);
+  assert.equal(picked.release.sourceId, 'itunes');
+  assert.equal(picked.matches.size, 3);
+  assert.equal(picked.matches.get('t1')?.title, '長城');
+});
+
 test('resolveAiEndpoint handles base URLs and full endpoint URLs for all 3 API types', () => {
   assert.equal(
     resolveAiEndpoint('https://api.openai.com/v1', 'openai'),
@@ -613,4 +815,52 @@ test('resolveAiEndpoint handles base URLs and full endpoint URLs for all 3 API t
     resolveAiEndpoint('https://api.openai.com/v1', 'openai-responses'),
     'https://api.openai.com/v1/responses'
   );
+});
+
+test('parseMetadataFromPath extracts artist, album, year, discNumber, and trackNumber for CD1/CD2 and tagless files', () => {
+  const sourceDir = '/music/source';
+
+  const cd1 = parseMetadataFromPath(
+    '/music/source/Beyond - 海闊天空 (1993) FLAC/CD1/01 - 海闊天空.flac',
+    sourceDir
+  );
+  assert.equal(cd1.title, '海闊天空');
+  assert.equal(cd1.artist, 'Beyond');
+  assert.equal(cd1.album, '海闊天空');
+  assert.equal(cd1.year, 1993);
+  assert.equal(cd1.discNumber, 1);
+  assert.equal(cd1.trackNumber, 1);
+
+  const cd2 = parseMetadataFromPath(
+    '/music/source/Beyond - 海闊天空 (1993) FLAC/CD2/02. 情人.flac',
+    sourceDir
+  );
+  assert.equal(cd2.title, '情人');
+  assert.equal(cd2.artist, 'Beyond');
+  assert.equal(cd2.album, '海闊天空');
+  assert.equal(cd2.discNumber, 2);
+  assert.equal(cd2.trackNumber, 2);
+
+  const nested = parseMetadataFromPath(
+    '/music/source/张信哲/知道 (1992) FLAC/03. 难以抗拒你容颜.flac',
+    sourceDir
+  );
+  assert.equal(nested.title, '难以抗拒你容颜');
+  assert.equal(nested.artist, '张信哲');
+  assert.equal(nested.album, '知道');
+  assert.equal(nested.year, 1992);
+  assert.equal(nested.trackNumber, 3);
+
+  const placeholderResolved = resolveEffectiveQueryMeta(
+    '光良 - 台北下着雨的星期天 (2013) [FLAC]/CD1/01.台北下着雨的星期天.flac',
+    '01.台北下着雨的星期天.flac',
+    {
+      title: 'Track01',
+      artist: '未知艺术家',
+      album: '未知标题',
+    }
+  );
+  assert.equal(placeholderResolved.title, '台北下着雨的星期天');
+  assert.equal(placeholderResolved.artist, '光良');
+  assert.equal(placeholderResolved.album, '台北下着雨的星期天');
 });

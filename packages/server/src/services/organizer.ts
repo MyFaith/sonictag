@@ -284,6 +284,13 @@ export async function organizeSingleTrack(
     ...(track.scrapedMeta || {}),
   };
 
+  if ((!effectiveMeta.totalDiscs || effectiveMeta.totalDiscs <= 1) && track.albumGroupKey) {
+    const groupMaxDisc = db.getMaxDiscForAlbumGroup(track.albumGroupKey);
+    if (groupMaxDisc > 1) {
+      effectiveMeta.totalDiscs = groupMaxDisc;
+    }
+  }
+
   const rendered = renderPathTemplate(
     settings.pathTemplate,
     effectiveMeta,
@@ -366,13 +373,26 @@ export async function organizeSingleTrack(
       lyrics: fields.lyrics ? effectiveMeta.lyrics : undefined,
     };
 
-    const coverBuffer = fields.cover
-      ? await downloadCoverBuffer(effectiveMeta.coverUrl)
-      : null;
-
     // Hardlink mode ALWAYS uses sidecar files to protect PT seeding & shared inode
     const writeMode =
       mode === 'hardlink' ? 'sidecar' : settings.metadataWriteMode || 'embedded';
+
+    const preferredSidecarCoverUrl =
+      writeMode === 'sidecar' && track.albumGroupKey
+        ? db.getMajorityCoverUrlForAlbumGroup(track.albumGroupKey) || effectiveMeta.coverUrl
+        : effectiveMeta.coverUrl;
+
+    let coverBuffer = fields.cover
+      ? await downloadCoverBuffer(preferredSidecarCoverUrl)
+      : null;
+    if (
+      fields.cover &&
+      !coverBuffer &&
+      preferredSidecarCoverUrl &&
+      preferredSidecarCoverUrl !== effectiveMeta.coverUrl
+    ) {
+      coverBuffer = await downloadCoverBuffer(effectiveMeta.coverUrl);
+    }
 
     const writtenFiles: string[] = [path.basename(targetPath)];
 
@@ -524,11 +544,7 @@ export async function organizeBatchTracks(
   db: AppDatabase,
   trackIds?: string[]
 ): Promise<BatchOrganizeResult> {
-  if (activeTasks.hasBatchTask('organize')) {
-    throw new Error('批量整理任务正在进行中，请勿重复提交');
-  }
-
-  const targets = trackIds?.length
+  const rawTargets = trackIds?.length
     ? trackIds
         .map((id) => db.getTrackById(id))
         .filter(
@@ -538,6 +554,11 @@ export async function organizeBatchTracks(
             Boolean(t!.scrapedMeta || t!.matchedSource)
         )
     : db.listTracks({ status: 'pending_organize' });
+
+  const targets = rawTargets.filter((t) => !activeTasks.isTrackBusy(t.id));
+  if (targets.length === 0) {
+    return { total: 0, succeeded: 0, failed: 0 };
+  }
 
   const targetIds = targets.map((t) => t.id);
   const task = db.createTaskHistory('organize', `批量整理 ${targets.length} 首音乐`);
@@ -630,6 +651,61 @@ export async function organizeBatchTracks(
   }
 }
 
+async function undoOrganizeTrackInternal(
+  db: AppDatabase,
+  track: TrackRecord,
+  resolvedTargetRoot: string,
+  taskId: string
+): Promise<{ updated: TrackRecord; summary: string }> {
+  const targetPath = path.resolve(track.targetPath!);
+  let restoredToSource = false;
+  const isCueTrack = Boolean(track.originalMeta.cue);
+  const isMoveMode = track.organizeMode === 'move' && !isCueTrack;
+
+  if (isMoveMode && (await fileExists(targetPath))) {
+    // Restore moved audio file back to original sourcePath
+    if (!(await fileExists(track.sourcePath))) {
+      await fs.mkdir(path.dirname(track.sourcePath), { recursive: true });
+      await moveFileSmart(targetPath, track.sourcePath);
+      restoredToSource = true;
+    }
+  }
+
+  const removed = await cleanupPreviousOrganizedArtifacts(
+    targetPath,
+    resolvedTargetRoot,
+    { removeAudioFile: !restoredToSource }
+  );
+
+  const updated = db.updateTrackOrganizeResult(track.id, {
+    status: 'pending_organize',
+    targetPath: null,
+    organizeMode: null,
+    organizedAt: null,
+    lastError: null,
+  });
+
+  const summary = restoredToSource
+    ? `已撤销整理并还原源文件: ${track.fileName}`
+    : `已撤销整理文件: ${track.fileName}`;
+
+  db.appendTaskLogEntry(taskId, {
+    trackId: track.id,
+    fileName: track.fileName,
+    status: 'succeeded',
+    targetPath,
+    organizeMode: track.organizeMode ?? undefined,
+    message:
+      removed.length > 0
+        ? `${restoredToSource ? '已移回源目录，并' : '已'}清理整理产物: ${removed.join(', ')}`
+        : restoredToSource
+          ? '已将音频文件移回源目录'
+          : '目标文件已不存在，已重置为待整理状态',
+  });
+
+  return { updated: updated!, summary };
+}
+
 export async function undoOrganizeTrack(
   db: AppDatabase,
   trackId: string
@@ -656,50 +732,12 @@ export async function undoOrganizeTrack(
   const task = db.createTaskHistory('organize', `撤销整理: ${track.fileName}`);
 
   try {
-    let restoredToSource = false;
-    const isCueTrack = Boolean(track.originalMeta.cue);
-    const isMoveMode = track.organizeMode === 'move' && !isCueTrack;
-
-    if (isMoveMode && (await fileExists(targetPath))) {
-      // Restore moved audio file back to original sourcePath
-      if (!(await fileExists(track.sourcePath))) {
-        await fs.mkdir(path.dirname(track.sourcePath), { recursive: true });
-        await moveFileSmart(targetPath, track.sourcePath);
-        restoredToSource = true;
-      }
-    }
-
-    const removed = await cleanupPreviousOrganizedArtifacts(
-      targetPath,
+    const { updated, summary } = await undoOrganizeTrackInternal(
+      db,
+      track,
       resolvedTargetRoot,
-      { removeAudioFile: !restoredToSource }
+      task.id
     );
-
-    const updated = db.updateTrackOrganizeResult(track.id, {
-      status: 'pending_organize',
-      targetPath: null,
-      organizeMode: null,
-      organizedAt: null,
-      lastError: null,
-    });
-
-    const summary = restoredToSource
-      ? `已撤销整理并还原源文件: ${track.fileName}`
-      : `已撤销整理文件: ${track.fileName}`;
-
-    db.appendTaskLogEntry(task.id, {
-      trackId: track.id,
-      fileName: track.fileName,
-      status: 'succeeded',
-      targetPath,
-      organizeMode: track.organizeMode ?? undefined,
-      message:
-        removed.length > 0
-          ? `${restoredToSource ? '已移回源目录，并' : '已'}清理整理产物: ${removed.join(', ')}`
-          : restoredToSource
-            ? '已将音频文件移回源目录'
-            : '目标文件已不存在，已重置为待整理状态',
-    });
 
     db.finishTaskHistory(task.id, {
       status: 'completed',
@@ -709,7 +747,7 @@ export async function undoOrganizeTrack(
       failed: 0,
     });
 
-    return updated!;
+    return updated;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     db.appendTaskLogEntry(task.id, {
@@ -727,5 +765,121 @@ export async function undoOrganizeTrack(
       failed: 1,
     });
     throw err;
+  }
+}
+
+export async function undoOrganizeBatchTracks(
+  db: AppDatabase,
+  trackIds?: string[]
+): Promise<BatchOrganizeResult> {
+  const rawTargets = trackIds?.length
+    ? trackIds
+        .map((id) => db.getTrackById(id))
+        .filter((t): t is TrackRecord => Boolean(t))
+    : db.listTracks({ status: 'organized' });
+  const targets = rawTargets.filter(
+    (t) => t.status === 'organized' && Boolean(t.targetPath) && !activeTasks.isTrackBusy(t.id)
+  );
+  if (targets.length === 0) {
+    return { total: 0, succeeded: 0, failed: 0 };
+  }
+
+  const targetIds = targets.map((t) => t.id);
+  const task = db.createTaskHistory('organize', `批量撤销整理 ${targets.length} 首音乐`);
+  const startMsg = `开始批量撤销整理 ${targets.length} 首音乐`;
+
+  activeTasks.start({
+    taskId: task.id,
+    type: 'organize',
+    scope: 'batch',
+    trackIds: targetIds,
+    current: 0,
+    total: targets.length,
+    message: startMsg,
+  });
+
+  eventHub.emitProgress({
+    taskId: task.id,
+    type: 'organize',
+    scope: 'batch',
+    phase: 'started',
+    current: 0,
+    total: targets.length,
+    trackIds: targetIds,
+    message: startMsg,
+  });
+
+  const settings = db.getSettings();
+  let succeeded = 0;
+  let failed = 0;
+
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      const track = targets[i];
+      const resolvedTargetRoot = settings.targetDir
+        ? path.resolve(settings.targetDir)
+        : path.dirname(path.resolve(track.targetPath!));
+      try {
+        await undoOrganizeTrackInternal(db, track, resolvedTargetRoot, task.id);
+        succeeded++;
+        const msg = `撤销 (${i + 1}/${targets.length}): ${track.fileName}`;
+        activeTasks.update(task.id, { current: i + 1, total: targets.length, message: msg });
+        eventHub.emitProgress({
+          taskId: task.id,
+          type: 'organize',
+          scope: 'batch',
+          phase: 'progress',
+          current: i + 1,
+          total: targets.length,
+          trackId: track.id,
+          message: msg,
+        });
+      } catch (err) {
+        failed++;
+        const errMsg = err instanceof Error ? err.message : String(err);
+        db.appendTaskLogEntry(task.id, {
+          trackId: track.id,
+          fileName: track.fileName,
+          status: 'failed',
+          targetPath: track.targetPath || undefined,
+          message: errMsg,
+        });
+        const msg = `撤销失败 (${i + 1}/${targets.length}): ${track.fileName} - ${errMsg}`;
+        activeTasks.update(task.id, { current: i + 1, total: targets.length, message: msg });
+        eventHub.emitProgress({
+          taskId: task.id,
+          type: 'organize',
+          scope: 'batch',
+          phase: 'progress',
+          current: i + 1,
+          total: targets.length,
+          trackId: track.id,
+          message: msg,
+        });
+      }
+    }
+
+    const summary = `批量撤销完成：共 ${targets.length} 首，成功 ${succeeded} 首，失败 ${failed} 首`;
+    db.finishTaskHistory(task.id, {
+      status: 'completed',
+      summary,
+      processed: targets.length,
+      succeeded,
+      failed,
+    });
+
+    eventHub.emitProgress({
+      taskId: task.id,
+      type: 'organize',
+      scope: 'batch',
+      phase: 'completed',
+      current: targets.length,
+      total: targets.length,
+      message: summary,
+    });
+
+    return { total: targets.length, succeeded, failed };
+  } finally {
+    activeTasks.finish(task.id);
   }
 }

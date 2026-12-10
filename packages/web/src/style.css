@@ -188,6 +188,14 @@ textarea:focus-visible {
     transform 340ms var(--ease-out-expo);
 }
 .drawer-right-leave-active {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 400px;
+  max-width: 100%;
+  z-index: 20;
+  pointer-events: none;
   transition:
     opacity 180ms cubic-bezier(0.4, 0, 1, 1),
     transform 200ms cubic-bezier(0.4, 0, 1, 1);
