@@ -142,6 +142,12 @@ interface TaskRow {
   details: string | null;
 }
 
+export interface StoredAuthConfig {
+  passwordHash: string;
+  passwordSalt: string;
+  updatedAt: string;
+}
+
 export class AppDatabase {
   private db: DatabaseSync;
 
@@ -167,6 +173,12 @@ export class AppDatabase {
       CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS auth_sessions (
+        token_hash TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS tracks (
@@ -707,6 +719,64 @@ export class AppDatabase {
       .prepare("DELETE FROM task_history WHERE status != 'running'")
       .run();
     return Number(res.changes || 0);
+  }
+
+  // ---- Auth Config & Sessions ----
+
+  getAuthConfig(): StoredAuthConfig | null {
+    const row = this.db
+      .prepare('SELECT value FROM settings WHERE key = ?')
+      .get('auth_config') as { value: string } | undefined;
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value) as Partial<StoredAuthConfig>;
+      if (parsed.passwordHash && parsed.passwordSalt) {
+        return {
+          passwordHash: parsed.passwordHash,
+          passwordSalt: parsed.passwordSalt,
+          updatedAt: parsed.updatedAt || new Date().toISOString(),
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  saveAuthConfig(config: StoredAuthConfig): void {
+    this.db
+      .prepare(
+        `INSERT INTO settings (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      )
+      .run('auth_config', JSON.stringify(config));
+  }
+
+  createAuthSession(tokenHash: string, expiresAt: string): void {
+    const now = new Date().toISOString();
+    // Prune expired sessions opportunistically
+    this.db.prepare('DELETE FROM auth_sessions WHERE expires_at <= ?').run(now);
+    this.db
+      .prepare(
+        'INSERT INTO auth_sessions (token_hash, created_at, expires_at) VALUES (?, ?, ?)'
+      )
+      .run(tokenHash, now, expiresAt);
+  }
+
+  hasValidAuthSession(tokenHash: string): boolean {
+    const now = new Date().toISOString();
+    const row = this.db
+      .prepare('SELECT 1 FROM auth_sessions WHERE token_hash = ? AND expires_at > ?')
+      .get(tokenHash, now);
+    return Boolean(row);
+  }
+
+  deleteAuthSession(tokenHash: string): void {
+    this.db.prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  clearAllAuthSessions(): void {
+    this.db.prepare('DELETE FROM auth_sessions').run();
   }
 
   close(): void {

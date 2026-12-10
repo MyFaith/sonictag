@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, onUnmounted, ref, watch } from 'vue';
 import SidebarNav, {
   type NavTab,
   type SettingsSection,
@@ -9,8 +9,10 @@ import LibraryView from './views/LibraryView.vue';
 import SettingsView from './views/SettingsView.vue';
 import TasksView from './views/TasksView.vue';
 import AboutView from './views/AboutView.vue';
+import AuthView from './views/AuthView.vue';
 import { useLibraryStore } from './stores/library';
 import { useSettingsStore } from './stores/settings';
+import { useAuthStore } from './stores/auth';
 
 const VALID_SETTINGS_SECTIONS: SettingsSection[] = [
   'directories',
@@ -18,6 +20,7 @@ const VALID_SETTINGS_SECTIONS: SettingsSection[] = [
   'naming',
   'scrapers',
   'automation',
+  'security',
 ];
 
 function parseRoute(pathname: string): {
@@ -46,8 +49,42 @@ const activeSettingsSection = ref<SettingsSection>(initialRoute.settingsSection)
 
 const library = useLibraryStore();
 const settingsStore = useSettingsStore();
+const auth = useAuthStore();
+const appBootstrapped = ref(false);
+
+async function bootstrapWorkspace() {
+  if (appBootstrapped.value) return;
+  appBootstrapped.value = true;
+  await Promise.all([
+    settingsStore.fetchSettings(),
+    settingsStore.fetchEnvironment(),
+    library.fetchTracks(),
+  ]);
+  library.connectEvents();
+}
+
+function syncAuthUrl() {
+  if (!auth.checked) return;
+  if (auth.needsPasswordSetup) {
+    if (window.location.pathname !== '/setup-password') {
+      window.history.replaceState({}, '', '/setup-password');
+    }
+    return;
+  }
+  if (!auth.authenticated) {
+    if (window.location.pathname !== '/login') {
+      window.history.replaceState({}, '', '/login');
+    }
+  }
+}
 
 function navigateTo(payload: { tab: NavTab; settingsSection?: SettingsSection }) {
+  // Strictly block navigation when password setup is required or not authenticated
+  if (auth.needsPasswordSetup || !auth.authenticated) {
+    syncAuthUrl();
+    return;
+  }
+
   activeTab.value = payload.tab;
 
   let targetPath = '/';
@@ -71,11 +108,19 @@ function navigateTo(payload: { tab: NavTab; settingsSection?: SettingsSection })
 }
 
 function goHome() {
+  if (auth.needsPasswordSetup || !auth.authenticated) {
+    syncAuthUrl();
+    return;
+  }
   library.selectedTrackId = null;
   navigateTo({ tab: 'library' });
 }
 
 function handlePopState() {
+  if (auth.needsPasswordSetup || !auth.authenticated) {
+    syncAuthUrl();
+    return;
+  }
   const parsed = parseRoute(window.location.pathname);
   activeTab.value = parsed.tab;
   if (parsed.tab === 'settings') {
@@ -83,8 +128,51 @@ function handlePopState() {
   }
 }
 
+async function handleAuthenticated() {
+  // Restore landing route after login / initial password setup
+  const target =
+    window.location.pathname === '/login' || window.location.pathname === '/setup-password'
+      ? '/'
+      : window.location.pathname;
+  const parsed = parseRoute(target);
+  activeTab.value = parsed.tab;
+  if (parsed.tab === 'settings') {
+    activeSettingsSection.value = parsed.settingsSection;
+  }
+  window.history.replaceState(
+    { tab: activeTab.value, section: activeSettingsSection.value },
+    '',
+    parsed.tab === 'settings'
+      ? `/settings/${activeSettingsSection.value}`
+      : parsed.tab === 'tasks'
+        ? '/tasks'
+        : parsed.tab === 'about'
+          ? '/about'
+          : '/'
+  );
+  await bootstrapWorkspace();
+}
+
+watch(
+  () => [auth.checked, auth.needsPasswordSetup, auth.authenticated] as const,
+  ([checked, needsSetup, authenticated]) => {
+    if (!checked) return;
+    if (needsSetup || !authenticated) {
+      appBootstrapped.value = false;
+      syncAuthUrl();
+    }
+  }
+);
+
 onMounted(async () => {
   window.addEventListener('popstate', handlePopState);
+  await Promise.all([auth.fetchStatus(), settingsStore.fetchVersion()]);
+
+  if (auth.needsPasswordSetup || !auth.authenticated) {
+    syncAuthUrl();
+    return;
+  }
+
   if (window.location.pathname === '/settings' || window.location.pathname === '/settings/') {
     window.history.replaceState(
       { tab: 'settings', section: activeSettingsSection.value },
@@ -92,13 +180,7 @@ onMounted(async () => {
       `/settings/${activeSettingsSection.value}`
     );
   }
-  await Promise.all([
-    settingsStore.fetchSettings(),
-    settingsStore.fetchVersion(),
-    settingsStore.fetchEnvironment(),
-    library.fetchTracks(),
-  ]);
-  library.connectEvents();
+  await bootstrapWorkspace();
 });
 
 onUnmounted(() => {
@@ -107,7 +189,23 @@ onUnmounted(() => {
 </script>
 
 <template>
+  <!-- Initial Auth Check Loading State -->
   <div
+    v-if="!auth.checked"
+    class="flex h-screen items-center justify-center bg-slate-50 text-slate-500 dark:bg-[#0B1120] dark:text-slate-400"
+  >
+    <span class="text-xs">正在加载...</span>
+  </div>
+
+  <!-- Mandatory First-Time Password Setup or Login Gate -->
+  <AuthView
+    v-else-if="auth.needsPasswordSetup || !auth.authenticated"
+    @authenticated="handleAuthenticated"
+  />
+
+  <!-- Main Authenticated Application -->
+  <div
+    v-else
     class="flex h-screen flex-col overflow-hidden bg-slate-50 text-slate-900 transition-colors duration-200 dark:bg-[#0F172A] dark:text-white lg:flex-row"
   >
     <SidebarNav

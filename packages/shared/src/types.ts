@@ -342,3 +342,9 @@ export interface EnvironmentInfo {
   };
   checks: EnvCheckItem[];
 }
+
+export interface AuthStatus {
+  needsPasswordSetup: boolean;
+  authenticated: boolean;
+  passwordUpdatedAt: string | null;
+}

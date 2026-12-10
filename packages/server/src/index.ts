@@ -8,14 +8,51 @@ import { AppDatabase } from './db.js';
 import { registerTrackRoutes } from './routes/tracks.js';
 import { registerSettingsRoutes } from './routes/settings.js';
 import { registerEventRoutes } from './routes/events.js';
+import { registerAuthRoutes } from './routes/auth.js';
 import { AutomationManager } from './services/automation.js';
+import { isRequestAuthenticated } from './services/auth.js';
 
-export async function createServer(dbPath?: string) {
+const PUBLIC_API_PATHS = new Set([
+  '/api/health',
+  '/api/version',
+  '/api/auth/status',
+  '/api/auth/setup',
+  '/api/auth/login',
+  '/api/auth/logout',
+]);
+
+export async function createServer(
+  dbPath?: string,
+  options?: { disableAuth?: boolean }
+) {
   const app = Fastify({ logger: false });
   const db = new AppDatabase(dbPath);
   const automation = new AutomationManager(db);
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, { origin: true, credentials: true });
+
+  if (!options?.disableAuth) {
+    app.addHook('onRequest', async (req, reply) => {
+      const urlPath = (req.url || '').split('?')[0];
+      if (!urlPath.startsWith('/api/')) return;
+      if (PUBLIC_API_PATHS.has(urlPath)) return;
+
+      const authConfig = db.getAuthConfig();
+      if (!authConfig) {
+        return reply.code(403).send({
+          error: '尚未设置访问密码，请先设置密码',
+          code: 'PASSWORD_SETUP_REQUIRED',
+        });
+      }
+
+      if (!isRequestAuthenticated(db, req)) {
+        return reply.code(401).send({
+          error: '请先登录',
+          code: 'UNAUTHORIZED',
+        });
+      }
+    });
+  }
 
   app.get('/api/health', async () => ({
     status: 'ok',
@@ -23,6 +60,7 @@ export async function createServer(dbPath?: string) {
     timestamp: new Date().toISOString(),
   }));
 
+  registerAuthRoutes(app, db);
   registerTrackRoutes(app, db);
   registerSettingsRoutes(app, db, automation);
   registerEventRoutes(app);

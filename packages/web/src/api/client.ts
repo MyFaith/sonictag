@@ -1,6 +1,7 @@
 import type {
   ActiveTaskState,
   AppSettings,
+  AuthStatus,
   AutomationRuntimeStatus,
   DirectoryEntry,
   EnvironmentInfo,
@@ -14,12 +15,20 @@ import type {
   TrackStatus,
 } from '@sonictag/shared';
 
+type UnauthorizedHandler = (code: 'UNAUTHORIZED' | 'PASSWORD_SETUP_REQUIRED') => void;
+let onUnauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+  onUnauthorizedHandler = handler;
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {};
   if (init?.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }
   const res = await fetch(url, {
+    credentials: 'same-origin',
     ...init,
     headers: {
       ...headers,
@@ -28,7 +37,14 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const errObj = data as { error?: string; message?: string };
+    const errObj = data as { error?: string; message?: string; code?: string };
+    if (!url.startsWith('/api/auth/')) {
+      if (res.status === 401) {
+        onUnauthorizedHandler?.('UNAUTHORIZED');
+      } else if (res.status === 403 && errObj.code === 'PASSWORD_SETUP_REQUIRED') {
+        onUnauthorizedHandler?.('PASSWORD_SETUP_REQUIRED');
+      }
+    }
     throw new Error(errObj.message || errObj.error || `请求失败 (${res.status})`);
   }
   return data as T;
@@ -185,6 +201,37 @@ export const api = {
 
   getEnvironment() {
     return request<{ environment: EnvironmentInfo }>('/api/environment');
+  },
+
+  getAuthStatus() {
+    return request<AuthStatus>('/api/auth/status');
+  },
+
+  setupPassword(password: string) {
+    return request<AuthStatus>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+
+  login(password: string) {
+    return request<AuthStatus>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    });
+  },
+
+  logout() {
+    return request<AuthStatus>('/api/auth/logout', {
+      method: 'POST',
+    });
+  },
+
+  changePassword(currentPassword: string, newPassword: string) {
+    return request<AuthStatus>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
   },
 
   subscribeEvents(

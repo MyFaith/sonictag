@@ -24,6 +24,11 @@ import {
   Play,
   RefreshCw,
   ChevronRight,
+  ShieldCheck,
+  KeyRound,
+  LogOut,
+  Eye,
+  EyeOff,
 } from 'lucide-vue-next';
 import type { SettingsSection } from '../components/SidebarNav.vue';
 import {
@@ -39,6 +44,7 @@ import {
 } from '@sonictag/shared';
 import { useSettingsStore } from '../stores/settings';
 import { useLibraryStore } from '../stores/library';
+import { useAuthStore } from '../stores/auth';
 import DirectoryPickerModal from '../components/DirectoryPickerModal.vue';
 import CustomCheckbox from '../components/ui/CustomCheckbox.vue';
 import PopConfirm from '../components/ui/PopConfirm.vue';
@@ -49,6 +55,48 @@ const props = defineProps<{
 
 const settingsStore = useSettingsStore();
 const library = useLibraryStore();
+const auth = useAuthStore();
+
+// Security settings password change state
+const passwordForm = reactive({
+  currentPassword: '',
+  newPassword: '',
+  confirmPassword: '',
+});
+const showCurrentPwd = ref(false);
+const showNewPwd = ref(false);
+const showConfirmPwd = ref(false);
+const passwordError = ref('');
+
+async function handleChangePassword() {
+  passwordError.value = '';
+  if (!passwordForm.currentPassword) {
+    passwordError.value = '请输入当前密码';
+    return;
+  }
+  if (passwordForm.newPassword.length < 6) {
+    passwordError.value = '新密码长度至少需要 6 位';
+    return;
+  }
+  if (passwordForm.newPassword !== passwordForm.confirmPassword) {
+    passwordError.value = '两次输入的新密码不一致';
+    return;
+  }
+  try {
+    await auth.changePassword(passwordForm.currentPassword, passwordForm.newPassword);
+    passwordForm.currentPassword = '';
+    passwordForm.newPassword = '';
+    passwordForm.confirmPassword = '';
+    library.pushToast('success', '访问密码已修改，其他设备的登录状态已失效');
+  } catch (err) {
+    passwordError.value = err instanceof Error ? err.message : '修改密码失败';
+  }
+}
+
+async function handleLogout() {
+  await auth.logout();
+  library.pushToast('info', '已退出登录');
+}
 
 const form = reactive<AppSettings>({
   ...settingsStore.settings,
@@ -112,6 +160,11 @@ const settingSectionMeta: Record<
     label: '自动化',
     desc: '自动检测新曲入库，按规则自动完成刮削与整理',
     icon: Bot,
+  },
+  security: {
+    label: '安全设置',
+    desc: '管理登录访问密码与当前登录状态，保护公网访问安全',
+    icon: ShieldCheck,
   },
 };
 
@@ -422,6 +475,7 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
           </div>
         </div>
         <PopConfirm
+          v-if="activeSection !== 'security'"
           title="确认保存系统设置？"
           description="新的目录路径、整理与写入策略、命名模板及刮削源配置将立即生效。"
           confirm-text="保存设置"
@@ -1518,6 +1572,185 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
               <span>仅整理已获取到歌词的曲目</span>
             </label>
           </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Section 6: Security Settings -->
+    <div v-else-if="activeSection === 'security'" class="space-y-5">
+      <!-- Change Password Card -->
+      <section
+        class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <div class="flex items-center gap-2.5">
+          <div
+            class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#DB2777] dark:bg-[#EC4899]/15 dark:text-[#EC4899]"
+          >
+            <KeyRound class="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <h3 class="text-base font-semibold text-slate-900 dark:text-white">
+              修改访问密码
+            </h3>
+            <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              修改密码后，其他已登录的浏览器或设备需要重新验证密码
+            </p>
+          </div>
+        </div>
+
+        <div
+          v-if="passwordError"
+          role="alert"
+          class="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300"
+        >
+          {{ passwordError }}
+        </div>
+
+        <div class="mt-4 grid max-w-md gap-4">
+          <div>
+            <label
+              for="sec-current-password"
+              class="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              当前密码
+            </label>
+            <div class="relative">
+              <input
+                id="sec-current-password"
+                v-model="passwordForm.currentPassword"
+                :type="showCurrentPwd ? 'text' : 'password'"
+                autocomplete="current-password"
+                placeholder="请输入当前访问密码"
+                class="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pr-10 pl-3 text-sm text-slate-900 placeholder:text-slate-400 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white dark:placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                :aria-label="showCurrentPwd ? '隐藏当前密码' : '显示当前密码'"
+                class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                @click="showCurrentPwd = !showCurrentPwd"
+              >
+                <EyeOff v-if="showCurrentPwd" class="h-4 w-4" />
+                <Eye v-else class="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label
+              for="sec-new-password"
+              class="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              新密码
+            </label>
+            <div class="relative">
+              <input
+                id="sec-new-password"
+                v-model="passwordForm.newPassword"
+                :type="showNewPwd ? 'text' : 'password'"
+                autocomplete="new-password"
+                placeholder="请输入至少 6 位新密码"
+                class="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pr-10 pl-3 text-sm text-slate-900 placeholder:text-slate-400 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white dark:placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                :aria-label="showNewPwd ? '隐藏新密码' : '显示新密码'"
+                class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                @click="showNewPwd = !showNewPwd"
+              >
+                <EyeOff v-if="showNewPwd" class="h-4 w-4" />
+                <Eye v-else class="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label
+              for="sec-confirm-password"
+              class="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+            >
+              确认新密码
+            </label>
+            <div class="relative">
+              <input
+                id="sec-confirm-password"
+                v-model="passwordForm.confirmPassword"
+                :type="showConfirmPwd ? 'text' : 'password'"
+                autocomplete="new-password"
+                placeholder="请再次输入新密码"
+                class="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 pr-10 pl-3 text-sm text-slate-900 placeholder:text-slate-400 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white dark:placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                :aria-label="showConfirmPwd ? '隐藏确认密码' : '显示确认密码'"
+                class="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer rounded p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                @click="showConfirmPwd = !showConfirmPwd"
+              >
+                <EyeOff v-if="showConfirmPwd" class="h-4 w-4" />
+                <Eye v-else class="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div class="pt-1">
+            <PopConfirm
+              title="确认修改访问密码？"
+              description="修改后其他设备的登录状态将立即失效，当前浏览器会保持登录。"
+              confirm-text="确认修改"
+              variant="primary"
+              placement="top-start"
+              :disabled="auth.submitting"
+              @confirm="handleChangePassword"
+            >
+              <button
+                type="button"
+                :disabled="auth.submitting"
+                class="interactive-press inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#DB2777] px-5 text-sm font-medium text-white transition-colors hover:bg-[#BE185D] disabled:opacity-50 dark:bg-[#EC4899] dark:text-black dark:hover:bg-[#F472B6]"
+              >
+                <Loader2 v-if="auth.submitting" class="h-4 w-4 animate-spin" />
+                <Save v-else class="h-4 w-4" />
+                更新密码
+              </button>
+            </PopConfirm>
+          </div>
+        </div>
+      </section>
+
+      <!-- Session & Logout Card -->
+      <section
+        class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 class="text-base font-semibold text-slate-900 dark:text-white">
+              当前登录状态
+            </h3>
+            <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              密码上次更新：{{
+                auth.passwordUpdatedAt
+                  ? new Date(auth.passwordUpdatedAt).toLocaleString('zh-CN')
+                  : '刚刚'
+              }}
+            </p>
+          </div>
+
+          <PopConfirm
+            title="确认退出登录？"
+            description="退出后需要重新输入访问密码才能继续使用 SonicTag。"
+            confirm-text="退出登录"
+            variant="danger"
+            placement="top-end"
+            :disabled="auth.submitting"
+            @confirm="handleLogout"
+          >
+            <button
+              type="button"
+              :disabled="auth.submitting"
+              class="interactive-press inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-300 dark:hover:bg-red-500/25"
+            >
+              <LogOut class="h-4 w-4" />
+              退出登录
+            </button>
+          </PopConfirm>
         </div>
       </section>
     </div>

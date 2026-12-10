@@ -5,7 +5,8 @@ export type SettingsSection =
   | 'organize'
   | 'naming'
   | 'scrapers'
-  | 'automation';
+  | 'automation'
+  | 'security';
 </script>
 
 <script setup lang="ts">
@@ -28,6 +29,7 @@ import {
   FileText,
   Sparkles,
   Bot,
+  ShieldCheck,
   Info,
 } from 'lucide-vue-next';
 import { computed, ref, watch } from 'vue';
@@ -186,6 +188,13 @@ const navGroups: NavGroup[] = [
         settingsSection: 'automation',
         label: '自动化',
         icon: Bot,
+      },
+      {
+        key: 'settings:security',
+        tab: 'settings',
+        settingsSection: 'security',
+        label: '安全设置',
+        icon: ShieldCheck,
       },
     ],
   },

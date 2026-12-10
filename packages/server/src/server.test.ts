@@ -67,7 +67,7 @@ test('incremental scan + manual metadata + PT-safe hardlink & copy organize work
   await fs.writeFile(file1, file1Bytes);
   const originalHash = sha256(file1Bytes);
 
-  const { app } = await createServer(':memory:');
+  const { app } = await createServer(':memory:', { disableAuth: true });
 
   try {
     // 1. Save settings
@@ -223,7 +223,7 @@ test('automation settings persistence, validation, and run-now pipeline', async 
   await fs.mkdir(targetDir, { recursive: true });
   await fs.writeFile(path.join(sourceDir, '01 - Test Auto.flac'), Buffer.from('fLaC-auto-test'));
 
-  const { app } = await createServer(dbPath);
+  const { app } = await createServer(dbPath, { disableAuth: true });
   try {
     // 1. Default automation is disabled -> run-now returns 400
     const blockedRes = await app.inject({ method: 'POST', url: '/api/automation/run-now' });
@@ -292,7 +292,7 @@ test('version utility and /api/version endpoint', async () => {
 
   const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'sonictag-ver-test-'));
   const dbPath = path.join(tmpRoot, 'test.sqlite');
-  const { app } = await createServer(dbPath);
+  const { app } = await createServer(dbPath, { disableAuth: true });
 
   try {
     const res = await app.inject({ method: 'GET', url: '/api/version' });
@@ -308,5 +308,125 @@ test('version utility and /api/version endpoint', async () => {
   } finally {
     await app.close();
     await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('auth: mandatory initial setup, route guard, login, change password, logout', async () => {
+  const { app } = await createServer(':memory:');
+
+  try {
+    // 1. Fresh DB requires mandatory password setup
+    const status1 = await app.inject({ method: 'GET', url: '/api/auth/status' });
+    assert.equal(status1.statusCode, 200);
+    assert.equal(status1.json().needsPasswordSetup, true);
+    assert.equal(status1.json().authenticated, false);
+
+    // 2. Protected endpoints are blocked before password setup
+    const blockedBeforeSetup = await app.inject({ method: 'GET', url: '/api/tracks' });
+    assert.equal(blockedBeforeSetup.statusCode, 403);
+    assert.equal(blockedBeforeSetup.json().code, 'PASSWORD_SETUP_REQUIRED');
+
+    // 3. Setup rejects short password
+    const shortSetup = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { password: '123' },
+    });
+    assert.equal(shortSetup.statusCode, 400);
+
+    // 4. Valid initial password setup issues session cookie
+    const setupRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { password: 'InitialPassword123' },
+    });
+    assert.equal(setupRes.statusCode, 200);
+    assert.equal(setupRes.json().authenticated, true);
+    assert.equal(setupRes.json().needsPasswordSetup, false);
+    const setCookieHeader = String(setupRes.headers['set-cookie'] || '');
+    const cookiePair1 = setCookieHeader.split(';')[0];
+    assert.ok(cookiePair1.startsWith('sonictag_session='));
+
+    // 5. Repeat setup is forbidden once password exists
+    const repeatSetup = await app.inject({
+      method: 'POST',
+      url: '/api/auth/setup',
+      payload: { password: 'AnotherPassword123' },
+    });
+    assert.equal(repeatSetup.statusCode, 400);
+
+    // 6. Protected endpoint works with cookie, blocked without cookie
+    const authedTracks = await app.inject({
+      method: 'GET',
+      url: '/api/tracks',
+      headers: { cookie: cookiePair1 },
+    });
+    assert.equal(authedTracks.statusCode, 200);
+
+    const unauthedTracks = await app.inject({ method: 'GET', url: '/api/tracks' });
+    assert.equal(unauthedTracks.statusCode, 401);
+
+    // 7. Login with wrong vs correct password
+    const badLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { password: 'WrongPassword' },
+    });
+    assert.equal(badLogin.statusCode, 401);
+
+    const goodLogin = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { password: 'InitialPassword123' },
+    });
+    assert.equal(goodLogin.statusCode, 200);
+    const cookiePair2 = String(goodLogin.headers['set-cookie'] || '').split(';')[0];
+    assert.ok(cookiePair2.startsWith('sonictag_session='));
+
+    // 8. Change password invalidates previous sessions and issues fresh cookie
+    const changeRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/change-password',
+      headers: { cookie: cookiePair2 },
+      payload: {
+        currentPassword: 'InitialPassword123',
+        newPassword: 'UpdatedPassword456',
+      },
+    });
+    assert.equal(changeRes.statusCode, 200);
+    const cookiePair3 = String(changeRes.headers['set-cookie'] || '').split(';')[0];
+    assert.ok(cookiePair3.startsWith('sonictag_session='));
+
+    // Old session cookie1 is now invalidated
+    const revokedCheck = await app.inject({
+      method: 'GET',
+      url: '/api/tracks',
+      headers: { cookie: cookiePair1 },
+    });
+    assert.equal(revokedCheck.statusCode, 401);
+
+    // New session cookie3 works
+    const freshCheck = await app.inject({
+      method: 'GET',
+      url: '/api/tracks',
+      headers: { cookie: cookiePair3 },
+    });
+    assert.equal(freshCheck.statusCode, 200);
+
+    // 9. Logout clears session
+    const logoutRes = await app.inject({
+      method: 'POST',
+      url: '/api/auth/logout',
+      headers: { cookie: cookiePair3 },
+    });
+    assert.equal(logoutRes.statusCode, 200);
+    const afterLogout = await app.inject({
+      method: 'GET',
+      url: '/api/tracks',
+      headers: { cookie: cookiePair3 },
+    });
+    assert.equal(afterLogout.statusCode, 401);
+  } finally {
+    await app.close();
   }
 });
