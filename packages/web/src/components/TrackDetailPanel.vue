@@ -21,6 +21,7 @@ import { useLibraryStore } from '../stores/library';
 import { useSettingsStore } from '../stores/settings';
 import TrackActionModal from './TrackActionModal.vue';
 import PopConfirm from './ui/PopConfirm.vue';
+import MetaFieldInput, { type MetaFieldSuggestion } from './ui/MetaFieldInput.vue';
 
 const props = defineProps<{
   track: TrackRecord;
@@ -51,6 +52,97 @@ const form = reactive({
   trackNumber: '',
   discNumber: '',
   genre: '',
+  coverUrl: '',
+});
+
+type EditableMetaKey =
+  | 'title'
+  | 'artist'
+  | 'albumArtist'
+  | 'album'
+  | 'year'
+  | 'trackNumber'
+  | 'discNumber'
+  | 'genre';
+
+function buildFieldSuggestions(key: EditableMetaKey): MetaFieldSuggestion[] {
+  const seen = new Set<string>();
+  const list: MetaFieldSuggestion[] = [];
+
+  for (const cand of props.track.candidates || []) {
+    const raw = cand[key];
+    if (raw === undefined || raw === null || raw === '') continue;
+    const val = String(raw).trim();
+    if (!val || seen.has(val)) continue;
+    seen.add(val);
+    const info = SCRAPER_SOURCE_MAP[cand.sourceId];
+    list.push({
+      value: val,
+      sourceLabel: info?.name || cand.sourceId,
+      accentColor: info?.accentColor,
+      score: cand.score,
+    });
+  }
+
+  const origRaw = props.track.originalMeta?.[key];
+  if (origRaw !== undefined && origRaw !== null && origRaw !== '') {
+    const origVal = String(origRaw).trim();
+    if (origVal && !seen.has(origVal)) {
+      seen.add(origVal);
+      list.push({
+        value: origVal,
+        sourceLabel: '原始标签',
+      });
+    }
+  }
+
+  return list;
+}
+
+const fieldSuggestions = computed(() => ({
+  title: buildFieldSuggestions('title'),
+  artist: buildFieldSuggestions('artist'),
+  albumArtist: buildFieldSuggestions('albumArtist'),
+  album: buildFieldSuggestions('album'),
+  year: buildFieldSuggestions('year'),
+  genre: buildFieldSuggestions('genre'),
+  trackNumber: buildFieldSuggestions('trackNumber'),
+  discNumber: buildFieldSuggestions('discNumber'),
+}));
+
+interface CoverSuggestion extends MetaFieldSuggestion {
+  album?: string;
+}
+
+const coverSuggestions = computed<CoverSuggestion[]>(() => {
+  const seen = new Set<string>();
+  const list: CoverSuggestion[] = [];
+
+  for (const cand of props.track.candidates || []) {
+    const url = cand.coverUrl?.trim();
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    const info = SCRAPER_SOURCE_MAP[cand.sourceId];
+    list.push({
+      value: url,
+      sourceLabel: info?.name || cand.sourceId,
+      accentColor: info?.accentColor,
+      score: cand.score,
+      album: cand.album,
+    });
+  }
+
+  const origCover = props.track.originalMeta?.coverUrl?.trim();
+  if (origCover && !seen.has(origCover)) {
+    seen.add(origCover);
+    list.push({
+      value: origCover,
+      sourceLabel: '原始标签',
+      album: props.track.originalMeta.album,
+    });
+  }
+
+  return list;
 });
 
 watch(
@@ -65,6 +157,7 @@ watch(
     form.trackNumber = m.trackNumber ? String(m.trackNumber) : '';
     form.discNumber = m.discNumber ? String(m.discNumber) : '';
     form.genre = m.genre || '';
+    form.coverUrl = m.coverUrl || '';
   },
   { immediate: true }
 );
@@ -90,9 +183,7 @@ const previewPath = computed(() => {
   ).relativePath;
 });
 
-const coverUrl = computed(
-  () => props.track.scrapedMeta?.coverUrl || props.track.originalMeta.coverUrl
-);
+const coverUrl = computed(() => form.coverUrl.trim() || undefined);
 const coverError = ref(false);
 const brokenCandidateCovers = ref<Set<string>>(new Set());
 
@@ -119,6 +210,7 @@ async function handleSaveMeta() {
     trackNumber: form.trackNumber ? parseInt(form.trackNumber, 10) || undefined : undefined,
     discNumber: form.discNumber ? parseInt(form.discNumber, 10) || undefined : undefined,
     genre: form.genre.trim() || undefined,
+    coverUrl: form.coverUrl.trim() || undefined,
   });
 }
 
@@ -253,70 +345,124 @@ function formatBytes(bytes: number): string {
         </div>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <label class="block sm:col-span-2">
-            <span class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">歌曲标题</span>
+          <MetaFieldInput
+            v-model="form.title"
+            label="歌曲标题"
+            :suggestions="fieldSuggestions.title"
+            class="sm:col-span-2"
+          />
+          <MetaFieldInput
+            v-model="form.artist"
+            label="艺术家"
+            :suggestions="fieldSuggestions.artist"
+          />
+          <MetaFieldInput
+            v-model="form.albumArtist"
+            label="专辑艺术家"
+            :suggestions="fieldSuggestions.albumArtist"
+          />
+          <MetaFieldInput
+            v-model="form.album"
+            label="专辑名"
+            :suggestions="fieldSuggestions.album"
+            class="sm:col-span-2"
+          />
+          <MetaFieldInput
+            v-model="form.year"
+            label="发行年份"
+            type="number"
+            :suggestions="fieldSuggestions.year"
+          />
+          <MetaFieldInput
+            v-model="form.genre"
+            label="流派"
+            :suggestions="fieldSuggestions.genre"
+          />
+          <MetaFieldInput
+            v-model="form.trackNumber"
+            label="音轨号"
+            type="number"
+            :suggestions="fieldSuggestions.trackNumber"
+          />
+          <MetaFieldInput
+            v-model="form.discNumber"
+            label="碟片号"
+            type="number"
+            :suggestions="fieldSuggestions.discNumber"
+          />
+
+          <div class="sm:col-span-2">
+            <div class="mb-1.5 flex items-center justify-between">
+              <span class="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                专辑封面
+              </span>
+              <span
+                v-if="coverSuggestions.length > 0"
+                class="text-[10px] text-slate-400 dark:text-slate-500"
+              >
+                {{ coverSuggestions.length }} 个可选（点击缩略图切换）
+              </span>
+            </div>
+
+            <div
+              v-if="coverSuggestions.length > 0"
+              class="mb-2 flex flex-wrap gap-2"
+            >
+              <button
+                v-for="(item, idx) in coverSuggestions"
+                :key="`${item.value}-${idx}`"
+                type="button"
+                :title="`${item.sourceLabel}${item.score !== undefined ? ` (${item.score}%)` : ''}${item.album ? ` · ${item.album}` : ''}`"
+                :class="[
+                  'group relative h-14 w-14 shrink-0 cursor-pointer overflow-hidden rounded-lg border bg-slate-100 transition-all dark:bg-[#0F172A]',
+                  form.coverUrl.trim() === item.value
+                    ? 'border-[#DB2777] ring-2 ring-[#DB2777]/35 dark:border-[#EC4899] dark:ring-[#EC4899]/40'
+                    : 'border-slate-200 hover:border-slate-400 dark:border-white/[0.1] dark:hover:border-white/[0.25]',
+                ]"
+                @click="form.coverUrl = item.value"
+              >
+                <img
+                  v-if="!brokenCandidateCovers.has(item.value)"
+                  :src="item.value"
+                  :alt="item.sourceLabel"
+                  loading="lazy"
+                  class="h-full w-full object-cover"
+                  @error="markCandidateCoverBroken(item.value)"
+                />
+                <div
+                  v-else
+                  class="flex h-full w-full items-center justify-center text-slate-400 dark:text-slate-500"
+                >
+                  <Disc3 class="h-5 w-5" />
+                </div>
+
+                <span
+                  class="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-black/65 px-1 py-0.5 text-[9px] font-medium text-white backdrop-blur-[1px]"
+                >
+                  <span
+                    v-if="item.accentColor"
+                    class="h-1.5 w-1.5 shrink-0 rounded-full"
+                    :style="{ backgroundColor: item.accentColor }"
+                  />
+                  <span class="truncate">{{ item.sourceLabel }}</span>
+                </span>
+
+                <span
+                  v-if="form.coverUrl.trim() === item.value"
+                  class="absolute top-1 right-1 flex h-4 w-4 items-center justify-center rounded-full bg-[#DB2777] text-white shadow-xs dark:bg-[#EC4899] dark:text-black"
+                >
+                  <Check class="h-2.5 w-2.5" />
+                </span>
+              </button>
+            </div>
+
             <input
-              v-model="form.title"
+              v-model="form.coverUrl"
               type="text"
-              class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white"
+              placeholder="输入封面图片 URL 或点击上方缩略图选择"
+              class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs text-slate-900 transition-colors focus:border-[#DB2777] focus:outline-none dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white dark:focus:border-[#EC4899]"
             />
-          </label>
-          <label class="block">
-            <span class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">艺术家</span>
-            <input
-              v-model="form.artist"
-              type="text"
-              class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white"
-            />
-          </label>
-          <label class="block">
-            <span class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">专辑艺术家</span>
-            <input
-              v-model="form.albumArtist"
-              type="text"
-              class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white"
-            />
-          </label>
-          <label class="block sm:col-span-2">
-            <span class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">专辑名</span>
-            <input
-              v-model="form.album"
-              type="text"
-              class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white"
-            />
-          </label>
-          <label class="block">
-            <span class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">发行年份</span>
-            <input
-              v-model="form.year"
-              type="number"
-              class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white"
-            />
-          </label>
-          <label class="block">
-            <span class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">流派</span>
-            <input
-              v-model="form.genre"
-              type="text"
-              class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white"
-            />
-          </label>
-          <label class="block">
-            <span class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">音轨号</span>
-            <input
-              v-model="form.trackNumber"
-              type="number"
-              class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white"
-            />
-          </label>
-          <label class="block">
-            <span class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-400">碟片号</span>
-            <input
-              v-model="form.discNumber"
-              type="number"
-              class="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-900 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-white"
-            />
-          </label>
+          </div>
         </div>
 
         <PopConfirm
