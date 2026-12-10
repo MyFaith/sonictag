@@ -1,13 +1,14 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import type { EnvCheckItem, EnvironmentInfo } from '@sonictag/shared';
 
 const execFileAsync = promisify(execFile);
-const require = createRequire(import.meta.url);
 
 async function isExecutable(filePath: string): Promise<boolean> {
   try {
@@ -126,35 +127,63 @@ function checkSqlite(): EnvCheckItem {
   }
 }
 
+function findPackageJsonVersion(pkgName: string): string | null {
+  try {
+    const resolvedUrl = import.meta.resolve(pkgName);
+    let dir = path.dirname(fileURLToPath(resolvedUrl));
+    for (let i = 0; i < 8; i++) {
+      const candidate = path.join(dir, 'package.json');
+      if (fsSync.existsSync(candidate)) {
+        try {
+          const pkg = JSON.parse(fsSync.readFileSync(candidate, 'utf8')) as {
+            name?: string;
+            version?: string;
+          };
+          if (pkg.name === pkgName) {
+            return pkg.version?.trim() || 'installed';
+          }
+        } catch {
+          // continue walking up
+        }
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return 'installed';
+  } catch {
+    return null;
+  }
+}
+
 function checkNpmLibrary(
   id: string,
   pkgName: string,
   displayName: string,
   description: string
 ): EnvCheckItem {
-  try {
-    const pkg = require(`${pkgName}/package.json`) as { version?: string };
+  const version = findPackageJsonVersion(pkgName);
+  if (version) {
     return {
       id,
       name: displayName,
       category: 'library',
       required: true,
       status: 'ok',
-      version: pkg.version || 'installed',
+      version,
       description,
-    };
-  } catch {
-    return {
-      id,
-      name: displayName,
-      category: 'library',
-      required: true,
-      status: 'missing',
-      version: null,
-      description,
-      detail: `未找到依赖包 ${pkgName}`,
     };
   }
+  return {
+    id,
+    name: displayName,
+    category: 'library',
+    required: true,
+    status: 'missing',
+    version: null,
+    description,
+    detail: `未找到依赖包 ${pkgName}`,
+  };
 }
 
 export async function runEnvironmentChecks(): Promise<EnvironmentInfo> {
