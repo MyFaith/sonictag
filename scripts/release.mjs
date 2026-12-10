@@ -64,7 +64,13 @@ for (const filePath of pkgPaths) {
 }
 
 run('git', ['add', ...pkgPaths]);
-run('git', ['commit', '-m', `chore(release): ${tag}`]);
+const stagedDiff = execFileSync('git', ['diff', '--cached', '--name-only'], {
+  cwd: rootDir,
+  encoding: 'utf8',
+}).trim();
+if (stagedDiff) {
+  run('git', ['commit', '-m', `chore(release): ${tag}`]);
+}
 run('git', ['tag', tag]);
 run('git', ['push', 'origin', 'master', '--tags']);
 run('gh', ['release', 'create', tag, '--title', tag, '--generate-notes']);
