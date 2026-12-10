@@ -388,39 +388,55 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
 <template>
   <div class="mx-auto flex h-full min-h-0 w-full max-w-5xl flex-col gap-5">
     <!-- Header with Breadcrumb -->
-    <div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
-      <div>
-        <div class="flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
-          <span>系统设置</span>
-          <ChevronRight class="h-3.5 w-3.5 text-slate-400 dark:text-slate-500" aria-hidden="true" />
-          <span class="text-[#DB2777] dark:text-[#EC4899]">{{ currentSectionMeta.label }}</span>
-        </div>
-        <h2 class="mt-1 text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-          {{ currentSectionMeta.label }}
-        </h2>
-        <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          {{ currentSectionMeta.desc }}
-        </p>
-      </div>
-      <PopConfirm
-        title="确认保存系统设置？"
-        description="新的目录路径、整理与写入策略、命名模板及刮削源配置将立即生效。"
-        confirm-text="保存设置"
-        variant="primary"
-        placement="bottom-end"
-        :disabled="settingsStore.saving"
-        @confirm="handleSave"
-      >
-        <button
-          type="button"
-          :disabled="settingsStore.saving"
-          class="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#DB2777] px-5 text-sm font-medium text-white transition-colors hover:bg-[#BE185D] disabled:opacity-50 dark:bg-[#EC4899] dark:text-black dark:hover:bg-[#F472B6]"
+    <div class="shrink-0 space-y-3 border-b border-slate-200/80 pb-4 dark:border-white/[0.08]">
+      <nav aria-label="面包屑导航">
+        <ol
+          class="inline-flex items-center gap-1.5 rounded-full border border-slate-200/80 bg-white/90 px-2.5 py-1 text-[11px] font-medium text-slate-500 shadow-2xs dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-slate-400"
         >
-          <Loader2 v-if="settingsStore.saving" class="h-4 w-4 animate-spin" />
-          <Save v-else class="h-4 w-4" />
-          保存设置
-        </button>
-      </PopConfirm>
+          <li>系统设置</li>
+          <li aria-hidden="true" class="flex items-center">
+            <ChevronRight class="h-3 w-3 text-slate-400 dark:text-slate-500" />
+          </li>
+          <li class="text-[#DB2777] dark:text-[#EC4899]">{{ currentSectionMeta.label }}</li>
+        </ol>
+      </nav>
+
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div
+            class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#DB2777] ring-1 ring-inset ring-pink-200/70 dark:bg-[#EC4899]/15 dark:text-[#EC4899] dark:ring-[#EC4899]/25"
+          >
+            <component :is="currentSectionMeta.icon" class="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <h2 class="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
+              {{ currentSectionMeta.label }}
+            </h2>
+            <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {{ currentSectionMeta.desc }}
+            </p>
+          </div>
+        </div>
+        <PopConfirm
+          title="确认保存系统设置？"
+          description="新的目录路径、整理与写入策略、命名模板及刮削源配置将立即生效。"
+          confirm-text="保存设置"
+          variant="primary"
+          placement="bottom-end"
+          :disabled="settingsStore.saving"
+          @confirm="handleSave"
+        >
+          <button
+            type="button"
+            :disabled="settingsStore.saving"
+            class="interactive-press inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#DB2777] px-5 text-sm font-medium text-white transition-colors hover:bg-[#BE185D] disabled:opacity-50 dark:bg-[#EC4899] dark:text-black dark:hover:bg-[#F472B6]"
+          >
+            <Loader2 v-if="settingsStore.saving" class="h-4 w-4 animate-spin" />
+            <Save v-else class="h-4 w-4" />
+            保存设置
+          </button>
+        </PopConfirm>
+      </div>
     </div>
 
     <!-- Active Section Content (Local Scroll + Non-linear Section Transition) -->
