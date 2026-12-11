@@ -84,7 +84,16 @@ async function cleanupPreviousOrganizedArtifacts(
     try {
       const entries = await fs.readdir(currentDir);
       const hasAudio = entries.some((name) => AUDIO_EXT_RE.test(name));
-      if (!hasAudio && entries.every((name) => name === 'cover.jpg' || name === '.DS_Store')) {
+      if (
+        !hasAudio &&
+        entries.every(
+          (name) =>
+            name === 'cover.jpg' ||
+            name === 'album.nfo' ||
+            name === 'artist.nfo' ||
+            name === '.DS_Store'
+        )
+      ) {
         for (const leftover of entries) {
           await removeFileIfExists(path.join(currentDir, leftover));
         }
@@ -229,6 +238,12 @@ export async function organizeSingleTrack(
     throw new Error('该曲目尚未刮削，只有刮削完成后才能进行整理');
   }
 
+  const settings = db.getSettings();
+  if (!settings.targetDir) {
+    throw new Error('请先在设置页面配置整理目录（Target Directory）');
+  }
+  const mode = settings.organizeMode;
+
   const singleTask = !options?.partOfBatch
     ? db.createTaskHistory('organize', `单曲整理: ${track.fileName}`)
     : null;
@@ -258,66 +273,60 @@ export async function organizeSingleTrack(
     });
   }
 
-  const settings = db.getSettings();
-  if (!settings.targetDir) {
-    throw new Error('请先在设置页面配置整理目录（Target Directory）');
-  }
-
-  const resolvedTargetRoot = path.resolve(settings.targetDir);
-  const previousTargetPath = track.targetPath ? path.resolve(track.targetPath) : null;
-  const cueInfo = track.originalMeta.cue;
-
-  // Determine effective source path:
-  // - For CUE virtual tracks, read from cueInfo.audioPath (never mutate the monolithic image)
-  // - For standalone tracks, prefer original sourcePath, fallback to previousTargetPath (move mode)
-  let effectiveSourcePath = cueInfo ? cueInfo.audioPath : track.sourcePath;
-  if (!(await fileExists(effectiveSourcePath))) {
-    if (!cueInfo && previousTargetPath && (await fileExists(previousTargetPath))) {
-      effectiveSourcePath = previousTargetPath;
-    } else {
-      throw new Error(`源文件不存在: ${effectiveSourcePath}`);
-    }
-  }
-
-  const effectiveMeta: TrackMetadata = {
-    ...track.originalMeta,
-    ...(track.scrapedMeta || {}),
-  };
-
-  if ((!effectiveMeta.totalDiscs || effectiveMeta.totalDiscs <= 1) && track.albumGroupKey) {
-    const groupMaxDisc = db.getMaxDiscForAlbumGroup(track.albumGroupKey);
-    if (groupMaxDisc > 1) {
-      effectiveMeta.totalDiscs = groupMaxDisc;
-    }
-  }
-
-  const rendered = renderPathTemplate(
-    settings.pathTemplate,
-    effectiveMeta,
-    track.ext
-  );
-
-  const desiredTargetPath = path.resolve(
-    settings.targetDir,
-    ...rendered.folderSegments,
-    rendered.fileName
-  );
-
-  // Prevent path traversal outside targetDir
-  if (!desiredTargetPath.startsWith(resolvedTargetRoot + path.sep)) {
-    throw new Error('目标路径越界，请检查命名模板配置');
-  }
-
-  await fs.mkdir(path.dirname(desiredTargetPath), { recursive: true });
-  const targetPath = await resolveNonConflictingPath(
-    desiredTargetPath,
-    previousTargetPath
-  );
-
-  const mode = settings.organizeMode;
-  const pathChanged = Boolean(previousTargetPath && previousTargetPath !== targetPath);
-
   try {
+    const resolvedTargetRoot = path.resolve(settings.targetDir);
+    const previousTargetPath = track.targetPath ? path.resolve(track.targetPath) : null;
+    const cueInfo = track.originalMeta.cue;
+
+    // Determine effective source path:
+    // - For CUE virtual tracks, read from cueInfo.audioPath (never mutate the monolithic image)
+    // - For standalone tracks, prefer original sourcePath, fallback to previousTargetPath (move mode)
+    let effectiveSourcePath = cueInfo ? cueInfo.audioPath : track.sourcePath;
+    if (!(await fileExists(effectiveSourcePath))) {
+      if (!cueInfo && previousTargetPath && (await fileExists(previousTargetPath))) {
+        effectiveSourcePath = previousTargetPath;
+      } else {
+        throw new Error(`源文件不存在: ${effectiveSourcePath}`);
+      }
+    }
+
+    const effectiveMeta: TrackMetadata = {
+      ...track.originalMeta,
+      ...(track.scrapedMeta || {}),
+    };
+
+    if ((!effectiveMeta.totalDiscs || effectiveMeta.totalDiscs <= 1) && track.albumGroupKey) {
+      const groupMaxDisc = db.getMaxDiscForAlbumGroup(track.albumGroupKey);
+      if (groupMaxDisc > 1) {
+        effectiveMeta.totalDiscs = groupMaxDisc;
+      }
+    }
+
+    const rendered = renderPathTemplate(
+      settings.pathTemplate,
+      effectiveMeta,
+      track.ext
+    );
+
+    const desiredTargetPath = path.resolve(
+      settings.targetDir,
+      ...rendered.folderSegments,
+      rendered.fileName
+    );
+
+    // Prevent path traversal outside targetDir
+    if (!desiredTargetPath.startsWith(resolvedTargetRoot + path.sep)) {
+      throw new Error('目标路径越界，请检查命名模板配置');
+    }
+
+    await fs.mkdir(path.dirname(desiredTargetPath), { recursive: true });
+    const targetPath = await resolveNonConflictingPath(
+      desiredTargetPath,
+      previousTargetPath
+    );
+
+    const pathChanged = Boolean(previousTargetPath && previousTargetPath !== targetPath);
+
     if (cueInfo) {
       // Lossless split from monolithic image via ffmpeg (keeps original image untouched for PT safety)
       await extractCueTrackLossless(cueInfo, targetPath);
@@ -337,9 +346,18 @@ export async function organizeSingleTrack(
         try {
           await fs.link(effectiveSourcePath, targetPath);
         } catch (err: unknown) {
-          if (err && typeof err === 'object' && 'code' in err && err.code === 'EXDEV') {
+          const code =
+            err && typeof err === 'object' && 'code' in err
+              ? String((err as { code?: unknown }).code)
+              : '';
+          if (code === 'EXDEV') {
             throw new Error(
-              '硬链接失败（跨文件系统/分区不支持硬链接），请确保源目录与整理目录在同一磁盘分区，或改用复制模式'
+              '硬链接失败（跨文件系统/分区不支持硬链接），请确保源目录与整理目录在同一磁盘分区，或改用「复制」模式'
+            );
+          }
+          if (code === 'ENOTSUP' || code === 'EOPNOTSUPP' || code === 'ENOSYS') {
+            throw new Error(
+              '硬链接失败（SMB/网络挂载盘或当前文件系统不支持硬链接），请到系统设置改用「复制」或「移动」模式，或在 NAS 本机路径部署运行'
             );
           }
           throw err;
@@ -418,6 +436,7 @@ export async function organizeSingleTrack(
         writeLyrics: fields.lyrics,
         writeCover: fields.cover,
         writeNfo: hasAnyNfoField,
+        targetRoot: resolvedTargetRoot,
       });
       const baseNoExt = path.basename(targetPath, path.extname(targetPath));
       if (hasAnyNfoField) writtenFiles.push(`${baseNoExt}.nfo`);
@@ -646,6 +665,26 @@ export async function organizeBatchTracks(
     });
 
     return { total: targets.length, succeeded, failed };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const summary = `批量整理失败: ${message}`;
+    db.finishTaskHistory(task.id, {
+      status: 'failed',
+      summary,
+      processed: succeeded + failed,
+      succeeded,
+      failed,
+    });
+    eventHub.emitProgress({
+      taskId: task.id,
+      type: 'organize',
+      scope: 'batch',
+      phase: 'failed',
+      current: succeeded + failed,
+      total: targets.length,
+      message: summary,
+    });
+    throw err;
   } finally {
     activeTasks.finish(task.id);
   }
@@ -879,6 +918,26 @@ export async function undoOrganizeBatchTracks(
     });
 
     return { total: targets.length, succeeded, failed };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const summary = `批量撤销失败: ${message}`;
+    db.finishTaskHistory(task.id, {
+      status: 'failed',
+      summary,
+      processed: succeeded + failed,
+      succeeded,
+      failed,
+    });
+    eventHub.emitProgress({
+      taskId: task.id,
+      type: 'organize',
+      scope: 'batch',
+      phase: 'failed',
+      current: succeeded + failed,
+      total: targets.length,
+      message: summary,
+    });
+    throw err;
   } finally {
     activeTasks.finish(task.id);
   }

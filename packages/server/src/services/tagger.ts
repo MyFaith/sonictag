@@ -136,6 +136,8 @@ function escapeXml(value: string): string {
     .replace(/'/g, '&apos;');
 }
 
+const DISC_DIR_RE = /^(?:cd|disc|disk)\s*\d+$/i;
+
 export async function writeSidecarFiles(
   targetAudioPath: string,
   meta: TrackMetadata,
@@ -144,6 +146,7 @@ export async function writeSidecarFiles(
     writeLyrics: boolean;
     writeCover: boolean;
     writeNfo: boolean;
+    targetRoot?: string;
   }
 ): Promise<void> {
   const dir = path.dirname(targetAudioPath);
@@ -184,5 +187,50 @@ export async function writeSidecarFiles(
       '</song>',
     ].filter(Boolean);
     await fs.writeFile(nfoPath, lines.join('\n') + '\n', 'utf8');
+
+    // Also generate Emby/Kodi-compatible album.nfo and artist.nfo when inside subdirectories of targetRoot
+    const resolvedRoot = options.targetRoot ? path.resolve(options.targetRoot) : null;
+    const resolvedDir = path.resolve(dir);
+    const albumDir = DISC_DIR_RE.test(path.basename(resolvedDir))
+      ? path.dirname(resolvedDir)
+      : resolvedDir;
+    const artistDir = path.dirname(albumDir);
+
+    const isInsideSubdir = (candidateDir: string) =>
+      !resolvedRoot ||
+      (candidateDir !== resolvedRoot &&
+        candidateDir.startsWith(resolvedRoot + path.sep));
+
+    if (meta.album && isInsideSubdir(albumDir)) {
+      const albumNfoPath = path.join(albumDir, 'album.nfo');
+      const albumArtist = meta.albumArtist || meta.artist;
+      const albumLines = [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+        '<album>',
+        `  <title>${escapeXml(meta.album)}</title>`,
+        meta.year ? `  <year>${meta.year}</year>` : '',
+        meta.genre ? `  <genre>${escapeXml(meta.genre)}</genre>` : '',
+        albumArtist ? `  <albumartist>${escapeXml(albumArtist)}</albumartist>` : '',
+        meta.artist ? `  <artist>${escapeXml(meta.artist)}</artist>` : '',
+        '  <lockdata>false</lockdata>',
+        '</album>',
+      ].filter(Boolean);
+      await fs.writeFile(albumNfoPath, albumLines.join('\n') + '\n', 'utf8');
+    }
+
+    const artistName = meta.albumArtist || meta.artist;
+    if (artistName && isInsideSubdir(artistDir)) {
+      const artistNfoPath = path.join(artistDir, 'artist.nfo');
+      const artistLines = [
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+        '<artist>',
+        `  <name>${escapeXml(artistName)}</name>`,
+        `  <sortname>${escapeXml(artistName)}</sortname>`,
+        meta.genre ? `  <genre>${escapeXml(meta.genre)}</genre>` : '',
+        '  <lockdata>false</lockdata>',
+        '</artist>',
+      ].filter(Boolean);
+      await fs.writeFile(artistNfoPath, artistLines.join('\n') + '\n', 'utf8');
+    }
   }
 }

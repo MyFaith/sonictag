@@ -1431,6 +1431,26 @@ export async function scrapeBatchTracks(
     });
 
     return { total: targets.length, succeeded, failed };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const summary = `批量刮削失败: ${message}`;
+    db.finishTaskHistory(task.id, {
+      status: 'failed',
+      summary,
+      processed: succeeded + failed,
+      succeeded,
+      failed,
+    });
+    eventHub.emitProgress({
+      taskId: task.id,
+      type: 'scrape',
+      scope: 'batch',
+      phase: 'failed',
+      current: succeeded + failed,
+      total: targets.length,
+      message: summary,
+    });
+    throw err;
   } finally {
     activeTasks.finish(task.id);
   }

@@ -264,6 +264,21 @@ export class AppDatabase {
     if (!taskCols.some((c) => c.name === 'details')) {
       this.db.exec(`ALTER TABLE task_history ADD COLUMN details TEXT NOT NULL DEFAULT '[]'`);
     }
+
+    // Mark any leftover 'running' tasks from a previous crash/restart as failed
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE task_history
+         SET status = 'failed',
+             finished_at = COALESCE(finished_at, ?),
+             summary = CASE
+               WHEN summary LIKE '%服务重启%' THEN summary
+               ELSE summary || '（服务重启，任务已中断）'
+             END
+         WHERE status = 'running'`
+      )
+      .run(now);
   }
 
   getSettings(): AppSettings {
