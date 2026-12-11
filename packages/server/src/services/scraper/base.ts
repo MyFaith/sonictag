@@ -109,7 +109,14 @@ export function tokenSimilarity(a?: string, b?: string): number {
 }
 
 const VERSION_TAG_RE =
-  /\b(live|remix|remaster(?:ed)?|acoustic|instrumental|karaoke|demo|dj|edit|mix|version|ver|ost|cantonese|mandarin|japanese|english|radio)\b|伴奏|纯音乐|合唱|现场|重制|粤语|国语|日语|版/gi;
+  /\b(live|remix|remaster(?:ed)?|acoustic|instrumental|inst|karaoke|kala|off\s*vocal|demo|dj|edit|mix|version|ver|ost|cantonese|mandarin|japanese|english|radio)\b|卡拉\s*ok|伴奏|纯音乐|合唱|现场|重制|粤语|国语|日语|版/gi;
+
+const INSTRUMENTAL_MARKER_RE =
+  /\b(?:original\s+)?(?:karaoke|kala|instrumental|inst\.?|off\s*vocal)\b|卡拉\s*ok|伴奏|纯音乐/i;
+
+export function isInstrumentalTitle(title?: string): boolean {
+  return Boolean(title && INSTRUMENTAL_MARKER_RE.test(title));
+}
 
 const YEAR_OR_FORMAT_RE = /^(?:\d{4}|flac|wav|mp3|ape|dsd|aac|alac|sacd|hi-res|\d+bit)$/i;
 
@@ -172,7 +179,8 @@ export function titleSimilarity(queryTitle?: string, candidateTitle?: string): n
     const tags = new Set<string>();
     const matches = s.toLowerCase().match(VERSION_TAG_RE);
     if (matches) {
-      for (const m of matches) {
+      for (const raw of matches) {
+        const m = raw.replace(/\s+/g, '');
         if (
           m === 'ver' ||
           m === 'version' ||
@@ -183,7 +191,24 @@ export function titleSimilarity(queryTitle?: string, candidateTitle?: string): n
         ) {
           continue;
         }
-        tags.add(m);
+        if (
+          m === 'karaoke' ||
+          m === 'kala' ||
+          m === 'instrumental' ||
+          m === 'inst' ||
+          m === 'offvocal' ||
+          m === '卡拉ok' ||
+          m === '伴奏' ||
+          m === '纯音乐'
+        ) {
+          tags.add('instrumental');
+        } else if (m === '现场') {
+          tags.add('live');
+        } else if (m === 'remastered' || m === '重制') {
+          tags.add('remaster');
+        } else {
+          tags.add(m);
+        }
       }
     }
     return tags;
@@ -262,6 +287,15 @@ export function scoreCandidate(
     rawScore -= 25;
   }
 
+  // Strongly penalize vocal vs instrumental/karaoke mismatch
+  if (
+    query.title?.trim() &&
+    candidate.title?.trim() &&
+    isInstrumentalTitle(query.title) !== isInstrumentalTitle(candidate.title)
+  ) {
+    rawScore -= 22;
+  }
+
   const score = Math.max(0, Math.min(100, Math.round(rawScore)));
 
   const reasons: string[] = [];
@@ -278,5 +312,19 @@ export function scoreCandidate(
 }
 
 export function buildSearchKeyword(query: ScrapeQuery): string {
-  return [query.title, query.artist, query.album].filter(Boolean).join(' ').trim();
+  let title = query.title?.trim() || '';
+  if (title && /[\u4e00-\u9fff]/.test(title)) {
+    const latinInstRe =
+      /[\[(【（]?\s*\b(?:original\s+)?(?:karaoke|kala|instrumental|inst\.?|off\s*vocal)\b\s*[\])】）]?/i;
+    if (latinInstRe.test(title)) {
+      const stripped = title
+        .replace(new RegExp(latinInstRe.source, 'gi'), ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      title = `${toSimplified(stripped) || stripped} 伴奏`;
+    }
+  }
+  const artist = query.artist ? toSimplified(query.artist) || query.artist : undefined;
+  const album = query.album ? toSimplified(query.album) || query.album : undefined;
+  return [title, artist, album].filter(Boolean).join(' ').trim();
 }

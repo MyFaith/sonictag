@@ -28,6 +28,7 @@ import {
   isDiscSubdir,
   isPlaceholderAlbum,
   isPlaceholderArtist,
+  isPlaceholderTitle,
   resolveEffectiveQueryMeta,
 } from '../pathMeta.js';
 export { inferAlbumFromRelativePath, inferArtistFromRelativePath };
@@ -58,13 +59,33 @@ const PROVIDERS: Record<ScraperSourceId, ScraperProvider> = {
   discogs: discogsScraper,
 };
 
+const CJK_SOURCES = new Set<ScraperSourceId>(['netease', 'qq', 'kugou', 'kuwo', 'migu']);
+const INTL_SOURCES = new Set<ScraperSourceId>(['musicbrainz', 'itunes', 'deezer', 'discogs']);
+
+function hasCjkText(...parts: Array<string | undefined>): boolean {
+  return parts.some((p) => Boolean(p && /[\u4e00-\u9fff\u3400-\u4dbf]/.test(p)));
+}
+
 function resolveOrderedSources(
   settings: AppSettings,
   albumPreferredSource: ScraperSourceId | null,
-  explicitPreferredSource?: ScraperSourceId
+  explicitPreferredSource?: ScraperSourceId,
+  isChineseTrack?: boolean
 ): ScraperSourceId[] {
   const enabled = new Set(settings.enabledSources);
-  const ordered = settings.sourcePriority.filter((id) => enabled.has(id));
+  let ordered = settings.sourcePriority.filter((id) => enabled.has(id));
+
+  if (isChineseTrack === true) {
+    ordered = [
+      ...ordered.filter((id) => CJK_SOURCES.has(id)),
+      ...ordered.filter((id) => !CJK_SOURCES.has(id)),
+    ];
+  } else if (isChineseTrack === false) {
+    ordered = [
+      ...ordered.filter((id) => INTL_SOURCES.has(id)),
+      ...ordered.filter((id) => !INTL_SOURCES.has(id)),
+    ];
+  }
 
   // If user explicitly picked a source for this scrape, put it first
   if (explicitPreferredSource && PROVIDERS[explicitPreferredSource]) {
@@ -268,13 +289,13 @@ export async function scrapeSingleTrack(
 
   const settings = db.getSettings();
   const albumPreferred = db.getAlbumPreferredSource(track.albumGroupKey);
-  const sources = resolveOrderedSources(
+  const baseEnabledSources = resolveOrderedSources(
     settings,
     albumPreferred,
     options.preferredSource
   );
 
-  if (sources.length === 0) {
+  if (baseEnabledSources.length === 0) {
     throw new Error('请至少在设置中启用一个刮削源');
   }
 
@@ -428,7 +449,40 @@ export async function scrapeSingleTrack(
       return { topScore, bestCand };
     };
 
-    for (const sourceId of sources) {
+    const isChineseTrack = hasCjkText(
+      query.title,
+      query.artist,
+      query.album,
+      ...(query.artistAliases || [])
+    );
+    const sources = resolveOrderedSources(
+      settings,
+      albumPreferred,
+      options.preferredSource,
+      isChineseTrack
+    );
+    const primaryLangSources = isChineseTrack ? CJK_SOURCES : INTL_SOURCES;
+
+    for (let sIdx = 0; sIdx < sources.length; sIdx++) {
+      const sourceId = sources[sIdx];
+      // Language-tier gate: if we already found a good match in the preferred language sources
+      // (Chinese songs -> CJK sources; foreign songs -> international sources), don't query the other tier.
+      if (
+        !options.collectAllCandidates &&
+        !options.preferredSource &&
+        !primaryLangSources.has(sourceId)
+      ) {
+        const hasPrimaryMatch = allCandidates.some(
+          (c) =>
+            primaryLangSources.has(c.sourceId) &&
+            c.score >= 70 &&
+            (!query.album || !c.album || isAlbumMatch(query.album, c.album))
+        );
+        if (hasPrimaryMatch) {
+          break;
+        }
+      }
+
       const provider = PROVIDERS[sourceId];
       if (!provider) continue;
       const sourceName = getSourceDisplayName(sourceId);
@@ -646,7 +700,7 @@ export async function scrapeSingleTrack(
       : undefined;
 
     if (settings.scrapeFields.lyrics && !best.lyrics) {
-      const resolved = await resolveLyricsWithSource(best);
+      const resolved = await resolveLyricsWithSource(best, allCandidates);
       if (resolved) {
         best.lyrics = resolved.lyrics;
         lyricsSourceName = resolved.sourceName;
@@ -784,7 +838,7 @@ export async function applyTrackCandidate(
   }
 
   if (settings.scrapeFields.lyrics && !candidate.lyrics) {
-    const resolved = await resolveLyricsWithSource(candidate);
+    const resolved = await resolveLyricsWithSource(candidate, track.candidates || []);
     if (resolved) {
       candidate.lyrics = resolved.lyrics;
     }
@@ -1013,10 +1067,16 @@ export async function scrapeBatchTracks(
       }
     }
 
-    // Phase 1 (Whole-Album-First): for multi-track folders with an album hint, try matching
-    // the entire album from a single platform first so all tracks share the exact same release.
+    // Phase 1 (Whole-Album-First): only pre-align folders whose tracks mostly lack real titles
+    // (e.g. "Track01", "AudioTrack 02"). Normal albums are scraped track-by-track so every track
+    // follows the exact same source priority and retains full multi-source candidates.
     for (const [groupKey, groupTracks] of folderGroups.entries()) {
       if (groupTracks.length < 2) continue;
+      const placeholderCount = groupTracks.filter((t) =>
+        isPlaceholderTitle(t.originalMeta.title)
+      ).length;
+      if (placeholderCount < Math.ceil(groupTracks.length * 0.5)) continue;
+
       const first = groupTracks[0];
       const firstHint = aiPreHints.get(first.id);
       const firstEffective = resolveEffectiveQueryMeta(
@@ -1039,11 +1099,18 @@ export async function scrapeBatchTracks(
         expectedArtists.push(...aliases);
       }
 
+      const isChineseAlbum = hasCjkText(expectedAlbum, ...expectedArtists);
+      const albumSources = resolveOrderedSources(
+        batchSettings,
+        null,
+        undefined,
+        isChineseAlbum
+      );
       const aligned = await findBestAlbumTracklistMatch(
         groupTracks,
         expectedAlbum,
         expectedArtists,
-        orderedSources
+        albumSources
       );
       if (aligned && aligned.matches.size >= Math.max(2, Math.ceil(groupTracks.length * 0.65))) {
         await applyAlignedMatchToGroup(groupKey, groupTracks, aligned, false);
@@ -1292,10 +1359,25 @@ export async function scrapeBatchTracks(
           if (!t.matchedSource || !isAlbumMatch(consensusAlbum, t.scrapedMeta?.album)) continue;
           sourceCounts.set(t.matchedSource, (sourceCounts.get(t.matchedSource) || 0) + 1);
         }
-        const dominantSource = Array.from(sourceCounts.entries()).sort((a, b) => {
-          if (b[1] !== a[1]) return b[1] - a[1];
-          return orderedSources.indexOf(a[0]) - orderedSources.indexOf(b[0]);
-        })[0]?.[0];
+        const fullCoverageSource = orderedSources.find((srcId) =>
+          groupTracks.every(
+            (t) =>
+              t.matchedSource === srcId ||
+              t.candidates.some(
+                (c) =>
+                  c.sourceId === srcId &&
+                  isAlbumMatch(consensusAlbum, c.album) &&
+                  c.score >= 60
+              )
+          )
+        );
+
+        const dominantSource =
+          fullCoverageSource ||
+          Array.from(sourceCounts.entries()).sort((a, b) => {
+            if (b[1] !== a[1]) return b[1] - a[1];
+            return orderedSources.indexOf(a[0]) - orderedSources.indexOf(b[0]);
+          })[0]?.[0];
 
         const outliers = groupTracks.filter(
           (t) =>

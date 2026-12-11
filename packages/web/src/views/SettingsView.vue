@@ -206,6 +206,9 @@ watch(
   (val) => {
     Object.assign(form, {
       ...val,
+      organizeMode: val.organizeMode === 'hardlink' ? 'copy' : val.organizeMode,
+      metadataWriteMode: 'embedded',
+      embedTagsOnCopyMove: true,
       scrapeFields: { ...val.scrapeFields },
       sourcePriority: [...val.sourcePriority],
       enabledSources: [...val.enabledSources],
@@ -236,7 +239,7 @@ const settingSectionMeta: Record<
   },
   organize: {
     label: '整理与写入',
-    desc: '配置文件整理模式（复制/移动/硬链接）与元数据写入策略',
+    desc: '配置文件整理模式（复制 / 移动）与歌词保存方式',
     icon: FolderSync,
   },
   naming: {
@@ -466,77 +469,12 @@ const organizeModes: Array<{
     icon: MoveRight,
     tag: '非做种曲库',
   },
-  {
-    id: 'hardlink',
-    title: '硬链接（Hardlink）',
-    subtitle: '零额外磁盘空间，与源文件共用同一份磁盘数据（需在同一磁盘分区）',
-    icon: Link2,
-    tag: '零空间 · 同分区',
-  },
-];
-
-const metadataWriteModes: Array<{
-  id: MetadataWriteMode;
-  title: string;
-  subtitle: string;
-  badge: string;
-  icon: typeof FileCode2;
-  pros: string[];
-  cons: string[];
-}> = [
-  {
-    id: 'sidecar',
-    title: '外置文件刮削（Sidecar）',
-    subtitle: '完全不改动音频文件本身，在整理目录生成 .nfo 元数据、.lrc 歌词与 cover.jpg 封面',
-    badge: 'PT 做种 100% 安全',
-    icon: FileCode2,
-    pros: [
-      '与硬链接模式完美兼容，绝不破坏 PT 客户端校验与做种',
-      '不改动原始音频，完整保留母带/无损音质',
-      '整理速度极快，几乎不占用额外磁盘读写与 CPU 资源',
-    ],
-    cons: [
-      '依赖音乐服务器或播放器支持外挂文件（如 Navidrome / Jellyfin / Emby / Plex / Kodi）',
-      '单独拷贝音频文件到手机、车载或本地播放器时，可能无法直接显示刮削后的封面与标签',
-    ],
-  },
-  {
-    id: 'embedded',
-    title: '写入音乐文件内部（Embedded）',
-    subtitle: '将刮削到的标题、歌手、专辑、封面与歌词直接内嵌写入目标音频文件标签区',
-    badge: '通用性最强',
-    icon: FileAudio,
-    pros: [
-      '所有本地播放器、手机、车载、Apple Music/iTunes 均可直接读取完整标签与内嵌封面',
-      '单文件自包含元数据，任意拷贝、分享或迁移目录都不会丢失信息',
-      '整理目录干净整洁，不生成额外的 .nfo / .lrc / cover.jpg 外置文件',
-    ],
-    cons: [
-      '与硬链接 + PT 做种冲突：修改音频内容会导致 PT 校验失败、破坏做种',
-      '如需兼顾 PT 保种与内嵌标签，请搭配「复制（快速克隆）」模式使用',
-      'FLAC / M4A 等格式内嵌写入会占用少量磁盘读写（需安装 FFmpeg）',
-    ],
-  },
 ];
 
 function selectOrganizeMode(mode: OrganizeMode) {
   form.organizeMode = mode;
-  if (mode === 'hardlink') {
-    form.metadataWriteMode = 'sidecar';
-    form.embedTagsOnCopyMove = false;
-  }
-}
-
-function isEmbeddedDisabled(): boolean {
-  return form.organizeMode === 'hardlink' || !settingsStore.hasFfmpeg;
-}
-
-function selectMetadataWriteMode(mode: MetadataWriteMode) {
-  if (mode === 'embedded' && isEmbeddedDisabled()) {
-    return;
-  }
-  form.metadataWriteMode = mode;
-  form.embedTagsOnCopyMove = mode === 'embedded';
+  form.metadataWriteMode = 'embedded';
+  form.embedTagsOnCopyMove = true;
 }
 </script>
 
@@ -664,22 +602,20 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
       </div>
     </section>
 
-    <!-- Section 2: Organize Mode & Metadata Write Strategy -->
-    <section
-      v-else-if="activeSection === 'organize'"
-      class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
-    >
-      <h3 class="text-base font-semibold text-slate-900 dark:text-white">
-        整理方式与元数据写入策略
-      </h3>
-      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-        分别配置文件整理方式与刮削元数据的保存位置，按你的 PT 保种与播放场景灵活组合
-      </p>
-
+    <!-- Section 2: Organize Mode, Lyrics Write Mode & Chinese Conversion -->
+    <div v-else-if="activeSection === 'organize'" class="space-y-5">
       <!-- 2A: File Organize Mode -->
-      <div class="mt-4">
-        <p class="mb-2.5 text-xs font-medium text-slate-700 dark:text-slate-300">文件整理方式</p>
-        <div class="grid gap-3 md:grid-cols-3">
+      <section
+        class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <h3 class="text-base font-semibold text-slate-900 dark:text-white">
+          文件整理方式
+        </h3>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          选择整理音频文件时的文件处理方式，标题、艺术家、专辑与封面将直接内嵌写入目标音频文件
+        </p>
+
+        <div class="mt-4 grid gap-3 md:grid-cols-2">
           <button
             v-for="mode in organizeModes"
             :key="mode.id"
@@ -710,114 +646,11 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
             </div>
           </button>
         </div>
-      </div>
 
-      <!-- 2B: Metadata Write Mode (Sidecar vs Embedded) with Pros & Cons -->
-      <div class="mt-6">
-        <p class="mb-2.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-          刮削元数据写入方式（外置文件 vs 写入音频内部）
-        </p>
-        <div class="grid gap-4 md:grid-cols-2">
-          <button
-            v-for="item in metadataWriteModes"
-            :key="item.id"
-            type="button"
-            :disabled="item.id === 'embedded' && isEmbeddedDisabled()"
-            :class="[
-              'flex flex-col rounded-xl border p-4 text-left transition-all duration-150',
-              item.id === 'embedded' && isEmbeddedDisabled()
-                ? 'cursor-not-allowed border-slate-200 bg-slate-100/80 opacity-55 dark:border-white/[0.06] dark:bg-[#0F172A]/40'
-                : form.metadataWriteMode === item.id
-                  ? 'cursor-pointer border-[#DB2777] bg-pink-50/70 ring-1 ring-inset ring-[#DB2777]/35 dark:border-[#EC4899] dark:bg-[#EC4899]/10 dark:ring-[#EC4899]/40'
-                  : 'cursor-pointer border-slate-200 bg-slate-50/80 hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#0F172A]/70 dark:hover:border-white/[0.18]',
-            ]"
-            @click="selectMetadataWriteMode(item.id)"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <component :is="item.icon" class="h-4.5 w-4.5 text-[#DB2777] dark:text-[#EC4899]" />
-                <span class="text-sm font-semibold text-slate-900 dark:text-white">
-                  {{ item.title }}
-                </span>
-              </div>
-              <span
-                v-if="item.id === 'embedded' && !settingsStore.hasFfmpeg"
-                class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
-              >
-                <Lock class="h-3 w-3" />
-                需安装 FFmpeg
-              </span>
-              <span
-                v-else-if="item.id === 'embedded' && form.organizeMode === 'hardlink'"
-                class="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-white/[0.1] dark:text-slate-300"
-              >
-                <Lock class="h-3 w-3" />
-                硬链接不可用
-              </span>
-              <span
-                v-else
-                :class="[
-                  'rounded-full px-2 py-0.5 text-[10px] font-medium',
-                  item.id === 'sidecar'
-                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
-                    : 'bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-300',
-                ]"
-              >
-                {{ item.badge }}
-              </span>
-            </div>
-            <p class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              {{ item.subtitle }}
-            </p>
-
-            <!-- Pros -->
-            <div class="mt-3.5 space-y-1.5 border-t border-slate-200 pt-3 dark:border-white/[0.07]">
-              <p class="text-[11px] font-semibold tracking-wide text-emerald-700 dark:text-emerald-400">
-                优点
-              </p>
-              <ul class="space-y-1">
-                <li
-                  v-for="(pro, idx) in item.pros"
-                  :key="idx"
-                  class="flex items-start gap-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-200"
-                >
-                  <CheckCircle2
-                    class="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-                  />
-                  <span>{{ pro }}</span>
-                </li>
-              </ul>
-            </div>
-
-            <!-- Cons -->
-            <div class="mt-3 space-y-1.5 border-t border-slate-200 pt-3 dark:border-white/[0.07]">
-              <p class="text-[11px] font-semibold tracking-wide text-amber-700 dark:text-amber-400">
-                缺点 / 注意
-              </p>
-              <ul class="space-y-1">
-                <li
-                  v-for="(con, idx) in item.cons"
-                  :key="idx"
-                  class="flex items-start gap-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400"
-                >
-                  <MinusCircle
-                    class="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-                  />
-                  <span>{{ con }}</span>
-                </li>
-              </ul>
-            </div>
-          </button>
-        </div>
-      </div>
-
-      <!-- Copy CoW Reflink option (only relevant for Copy mode) -->
-      <div
-        v-if="form.organizeMode === 'copy'"
-        class="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-white/[0.08] dark:bg-[#0F172A]/60"
-      >
+        <!-- Copy CoW Reflink option (only relevant for Copy mode) -->
         <div
-          class="flex cursor-pointer items-center justify-between gap-3"
+          v-if="form.organizeMode === 'copy'"
+          class="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-white/[0.08] dark:bg-[#0F172A]/60"
           @click="form.copyUseReflink = !form.copyUseReflink"
         >
           <span class="text-xs text-slate-700 dark:text-slate-200">
@@ -829,8 +662,84 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
             @click.stop
           />
         </div>
-      </div>
-    </section>
+      </section>
+
+      <!-- 2B: Lyrics Write Mode -->
+      <section
+        class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <h3 class="text-base font-semibold text-slate-900 dark:text-white">
+          歌词保存方式
+        </h3>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          选择将刮削到的歌词写入音频文件内部，还是保存为同目录外置 .lrc 文件
+        </p>
+
+        <div class="mt-4 grid gap-3 md:grid-cols-2">
+          <button
+            type="button"
+            :class="[
+              'flex cursor-pointer flex-col rounded-xl border p-4 text-left transition-all duration-150',
+              !form.writeLyricsSidecar
+                ? 'border-[#DB2777] bg-pink-50/70 ring-1 ring-inset ring-[#DB2777]/35 dark:border-[#EC4899] dark:bg-[#EC4899]/10 dark:ring-[#EC4899]/40'
+                : 'border-slate-200 bg-slate-50/80 hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#0F172A]/70 dark:hover:border-white/[0.18]',
+            ]"
+            @click="form.writeLyricsSidecar = false"
+          >
+            <span class="text-sm font-semibold text-slate-900 dark:text-white">
+              内嵌到音频文件
+            </span>
+            <span class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              将歌词直接写入音频标签（MP3 USLT / FLAC LYRICS），目录干净无额外 .lrc 文件
+            </span>
+          </button>
+
+          <button
+            type="button"
+            :class="[
+              'flex cursor-pointer flex-col rounded-xl border p-4 text-left transition-all duration-150',
+              form.writeLyricsSidecar
+                ? 'border-[#DB2777] bg-pink-50/70 ring-1 ring-inset ring-[#DB2777]/35 dark:border-[#EC4899] dark:bg-[#EC4899]/10 dark:ring-[#EC4899]/40'
+                : 'border-slate-200 bg-slate-50/80 hover:border-slate-300 dark:border-white/[0.08] dark:bg-[#0F172A]/70 dark:hover:border-white/[0.18]',
+            ]"
+            @click="form.writeLyricsSidecar = true"
+          >
+            <span class="text-sm font-semibold text-slate-900 dark:text-white">
+              使用外置 .lrc 歌词文件
+            </span>
+            <span class="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              歌词不写入音频内部，而是在同目录生成同名 .lrc 文件（兼容飞牛音乐、Emby、Navidrome）
+            </span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 2C: Traditional to Simplified Chinese -->
+      <section
+        class="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+      >
+        <div
+          class="flex cursor-pointer items-center justify-between gap-4"
+          @click="
+            form.convertTraditionalToSimplified = !form.convertTraditionalToSimplified
+          "
+        >
+          <div>
+            <h3 class="text-base font-semibold text-slate-900 dark:text-white">
+              刮削结果繁体自动转简体（OpenCC）
+            </h3>
+            <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              开启后，自动将刮削到的标题、歌手、专辑、流派及歌词中的繁体中文统一转为简体中文（如「葉惠美」→「叶惠美」）
+            </p>
+          </div>
+          <CustomCheckbox
+            v-model="form.convertTraditionalToSimplified"
+            aria-label="刮削结果繁体自动转简体"
+            @click.stop
+          />
+        </div>
+      </section>
+    </div>
 
     <!-- Section 3: Naming Template -->
     <section
@@ -973,28 +882,6 @@ function selectMetadataWriteMode(mode: MetadataWriteMode) {
             />
             <span>{{ field.label }}</span>
           </div>
-        </div>
-
-        <!-- Traditional to Simplified Chinese Toggle -->
-        <div
-          class="mt-4 flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-[#0F172A]/60"
-          @click="
-            form.convertTraditionalToSimplified = !form.convertTraditionalToSimplified
-          "
-        >
-          <div>
-            <p class="text-xs font-medium text-slate-900 dark:text-white">
-              刮削结果繁体自动转简体（OpenCC）
-            </p>
-            <p class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              开启后，自动将刮削到的标题、歌手、专辑、流派及歌词中的繁体中文统一转为简体中文（如「葉惠美」→「叶惠美」）
-            </p>
-          </div>
-          <CustomCheckbox
-            v-model="form.convertTraditionalToSimplified"
-            aria-label="刮削结果繁体自动转简体"
-            @click.stop
-          />
         </div>
       </section>
 

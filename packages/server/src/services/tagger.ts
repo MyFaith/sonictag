@@ -99,28 +99,65 @@ export async function writeEmbeddedTags(
     }
 
     const tmpOut = `${filePath}.sonictag.tmp${ext}`;
-    const args: string[] = ['-y', '-i', filePath];
+    const canEmbedCover = Boolean(coverBuffer && ['.flac', '.m4a'].includes(ext));
+    const tmpCover = canEmbedCover ? `${filePath}.sonictag.cover.jpg` : null;
 
-    if (meta.title) args.push('-metadata', `title=${meta.title}`);
-    if (meta.artist) args.push('-metadata', `artist=${meta.artist}`);
-    if (meta.albumArtist || meta.artist) {
-      args.push('-metadata', `album_artist=${meta.albumArtist || meta.artist}`);
-    }
-    if (meta.album) args.push('-metadata', `album=${meta.album}`);
-    if (meta.year) args.push('-metadata', `date=${meta.year}`);
-    if (meta.trackNumber) args.push('-metadata', `track=${meta.trackNumber}`);
-    if (meta.discNumber) args.push('-metadata', `disc=${meta.discNumber}`);
-    if (meta.genre) args.push('-metadata', `genre=${meta.genre}`);
+    const buildArgs = (withCover: boolean): string[] => {
+      const args: string[] = ['-y', '-i', filePath];
+      if (withCover && tmpCover) {
+        args.push('-i', tmpCover);
+      }
+      args.push('-map', '0:a');
+      if (withCover && tmpCover) {
+        args.push(
+          '-map',
+          '1:v',
+          '-disposition:v:0',
+          'attached_pic',
+          '-metadata:s:v',
+          'title=Album cover',
+          '-metadata:s:v',
+          'comment=Cover (front)'
+        );
+      }
 
-    args.push('-c', 'copy', tmpOut);
+      if (meta.title) args.push('-metadata', `title=${meta.title}`);
+      if (meta.artist) args.push('-metadata', `artist=${meta.artist}`);
+      if (meta.albumArtist || meta.artist) {
+        args.push('-metadata', `album_artist=${meta.albumArtist || meta.artist}`);
+      }
+      if (meta.album) args.push('-metadata', `album=${meta.album}`);
+      if (meta.year) args.push('-metadata', `date=${meta.year}`);
+      if (meta.trackNumber) args.push('-metadata', `track=${meta.trackNumber}`);
+      if (meta.discNumber) args.push('-metadata', `disc=${meta.discNumber}`);
+      if (meta.genre) args.push('-metadata', `genre=${meta.genre}`);
+      if (meta.lyrics?.trim()) args.push('-metadata', `lyrics=${meta.lyrics.trim()}`);
+
+      args.push('-c', 'copy', tmpOut);
+      return args;
+    };
 
     try {
-      await execFileAsync('ffmpeg', args, { timeout: 20000 });
+      if (tmpCover && coverBuffer) {
+        await fs.writeFile(tmpCover, coverBuffer);
+      }
+      try {
+        await execFileAsync('ffmpeg', buildArgs(Boolean(tmpCover)), { timeout: 25000 });
+      } catch (err) {
+        if (!tmpCover) throw err;
+        // Fallback: retry without embedded cover in case source/cover muxing failed
+        await fs.unlink(tmpOut).catch(() => {});
+        await execFileAsync('ffmpeg', buildArgs(false), { timeout: 20000 });
+      }
       await fs.rename(tmpOut, filePath);
       return { embedded: true };
     } catch {
       await fs.unlink(tmpOut).catch(() => {});
       return { embedded: false, note: 'ffmpeg 写入元数据失败，已保留原音频流' };
+    } finally {
+      if (tmpCover) {
+        await fs.unlink(tmpCover).catch(() => {});
+      }
     }
   }
 

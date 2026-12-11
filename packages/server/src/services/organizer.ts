@@ -415,12 +415,36 @@ export async function organizeSingleTrack(
     const writtenFiles: string[] = [path.basename(targetPath)];
 
     if (writeMode === 'embedded') {
-      // Embedded mode writes ONLY inside the audio file — never generates sidecar .nfo / .lrc / cover.jpg
-      await writeEmbeddedTags(targetPath, filteredMeta, fields.cover ? coverBuffer : null);
-      const embeddedParts: string[] = ['内嵌标签'];
-      if (fields.cover && coverBuffer) embeddedParts.push('内嵌封面');
-      if (fields.lyrics && filteredMeta.lyrics?.trim()) embeddedParts.push('内嵌歌词');
-      writtenFiles.push(embeddedParts.join(' + '));
+      const useExternalLrc = Boolean(settings.writeLyricsSidecar);
+      const embeddedMeta = useExternalLrc
+        ? { ...filteredMeta, lyrics: undefined }
+        : filteredMeta;
+      const embedResult = await writeEmbeddedTags(
+        targetPath,
+        embeddedMeta,
+        fields.cover ? coverBuffer : null
+      );
+      if (embedResult.embedded) {
+        const embeddedParts: string[] = ['内嵌标签'];
+        if (fields.cover && coverBuffer) embeddedParts.push('内嵌封面');
+        if (!useExternalLrc && fields.lyrics && filteredMeta.lyrics?.trim()) {
+          embeddedParts.push('内嵌歌词');
+        }
+        writtenFiles.push(embeddedParts.join(' + '));
+      } else if (embedResult.note) {
+        writtenFiles.push(embedResult.note);
+      }
+
+      if (useExternalLrc && fields.lyrics && filteredMeta.lyrics?.trim()) {
+        await writeSidecarFiles(targetPath, filteredMeta, null, {
+          writeLyrics: true,
+          writeCover: false,
+          writeNfo: false,
+          targetRoot: resolvedTargetRoot,
+        });
+        const baseNoExt = path.basename(targetPath, path.extname(targetPath));
+        writtenFiles.push(`${baseNoExt}.lrc`);
+      }
     } else {
       // Sidecar (PT-safe) mode never modifies audio bytes; writes external .nfo / .lrc / cover.jpg
       const hasAnyNfoField =

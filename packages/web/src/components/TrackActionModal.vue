@@ -99,13 +99,9 @@ const organizeModeLabel = computed(() => {
 });
 
 const writeModeLabel = computed(() => {
-  const effectiveMode =
-    settingsStore.settings.organizeMode === 'hardlink'
-      ? 'sidecar'
-      : settingsStore.settings.metadataWriteMode;
-  return effectiveMode === 'sidecar'
-    ? '外置文件（生成 .nfo / .lrc / cover.jpg，不改音频）'
-    : '内嵌写入（直接写入音频文件内部，不生成外置文件）';
+  return settingsStore.settings.writeLyricsSidecar
+    ? '内嵌写入（标题/歌手/专辑/封面写入音频，歌词生成外置 .lrc）'
+    : '内嵌写入（标签、封面与歌词全部写入音频文件内部）';
 });
 
 const isBusy = computed(

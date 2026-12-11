@@ -67,6 +67,16 @@ interface QQAlbumSearchResp {
             publicTime?: string;
           }>;
         };
+        song?: {
+          list?: Array<{
+            singer?: Array<{ name?: string }>;
+            album?: {
+              mid?: string;
+              name?: string;
+              time_public?: string;
+            };
+          }>;
+        };
       };
     };
   };
@@ -199,9 +209,54 @@ async function searchQQAlbums(keyword: string): Promise<AlbumReleaseResult[]> {
       }
     );
 
-    const albums = searchData.req_0?.data?.body?.album?.list ?? [];
+    let albums = searchData.req_0?.data?.body?.album?.list ?? [];
+    if (albums.length === 0) {
+      // Fallback: QQ search_type=8 often returns empty; extract albumMIDs from song search (search_type=0)
+      const songSearchPayload = {
+        comm: { ct: 19, cv: 1859, uin: 0 },
+        req_0: {
+          method: 'DoSearchForQQMusicDesktop',
+          module: 'music.search.SearchCgiService',
+          param: {
+            grp: 1,
+            num_per_page: 10,
+            page_num: 1,
+            query: keyword,
+            search_type: 0,
+          },
+        },
+      };
+      const songSearchData = await fetchJson<QQAlbumSearchResp>(
+        'https://u.y.qq.com/cgi-bin/musicu.fcg',
+        {
+          method: 'POST',
+          headers: {
+            Referer: 'https://y.qq.com/',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(songSearchPayload),
+        }
+      );
+      const seenMids = new Set<string>();
+      const extracted: NonNullable<
+        NonNullable<NonNullable<NonNullable<QQAlbumSearchResp['req_0']>['data']>['body']>['album']
+      >['list'] = [];
+      for (const s of songSearchData.req_0?.data?.body?.song?.list ?? []) {
+        const mid = s.album?.mid?.trim();
+        if (!mid || seenMids.has(mid)) continue;
+        seenMids.add(mid);
+        extracted.push({
+          albumMID: mid,
+          albumName: s.album?.name,
+          singerName: (s.singer || []).map((x) => x.name).filter(Boolean).join(' / '),
+          publicTime: s.album?.time_public,
+        });
+      }
+      albums = extracted;
+    }
+
     const results: AlbumReleaseResult[] = [];
-    for (const alb of albums.slice(0, 3)) {
+    for (const alb of albums.slice(0, 4)) {
       if (!alb.albumMID) continue;
       try {
         const songPayload = {
