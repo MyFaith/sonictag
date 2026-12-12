@@ -2,6 +2,7 @@ import type {
   ActiveTaskState,
   AiSettings,
   AppSettings,
+  AuditTrackItem,
   AuthStatus,
   AutomationRuntimeStatus,
   DirectoryEntry,
@@ -146,6 +147,27 @@ export const api = {
     }>('/api/tracks/organize-all', {
       method: 'POST',
       body: JSON.stringify(trackIds ? { trackIds } : {}),
+    });
+  },
+
+  getAuditTracks(search?: string) {
+    const query = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
+    return request<{ tracks: AuditTrackItem[]; stats: LibraryStats }>(
+      `/api/audit/tracks${query}`
+    );
+  },
+
+  auditTrack(id: string) {
+    return request<{ track: AuditTrackItem; stats: LibraryStats }>(
+      `/api/tracks/${id}/audit`,
+      { method: 'POST', body: '{}' }
+    );
+  },
+
+  auditCheckBatch(trackIds: string[]) {
+    return request<{ queued: boolean; count: number }>('/api/audit/check', {
+      method: 'POST',
+      body: JSON.stringify({ trackIds }),
     });
   },
 

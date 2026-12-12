@@ -14,9 +14,11 @@ import {
 import {
   inferAlbumFromRelativePath,
   inferArtistFromRelativePath,
+  isMixedOrCompilationFolder,
 } from './services/scraper/manager.js';
 import { alignAlbumToLocalTracks, pickBestAlignedAlbum } from './services/scraper/albumSearch.js';
 import { resolveAiEndpoint } from './services/ai.js';
+import { extractLyricsSnippet } from './services/aiAudit.js';
 import { parseMetadataFromPath, resolveEffectiveQueryMeta } from './services/pathMeta.js';
 import { getCurrentVersion } from './services/version.js';
 
@@ -863,4 +865,100 @@ test('parseMetadataFromPath extracts artist, album, year, discNumber, and trackN
   assert.equal(placeholderResolved.title, '台北下着雨的星期天');
   assert.equal(placeholderResolved.artist, '光良');
   assert.equal(placeholderResolved.album, '台北下着雨的星期天');
+});
+
+test('extractLyricsSnippet strips headers and timestamps and audit endpoints require explicit trackIds', async () => {
+  const snippet = extractLyricsSnippet(
+    '[ti:轨迹]\n[ar:周杰伦]\n[00:19.51]怎么隐藏我的悲伤\n[00:32.08]你的发香散的匆忙'
+  );
+  assert.equal(snippet, '怎么隐藏我的悲伤 / 你的发香散的匆忙');
+
+  const { app } = await createServer(':memory:', { disableAuth: true });
+  try {
+    const emptyCheck = await app.inject({
+      method: 'POST',
+      url: '/api/audit/check',
+      payload: { trackIds: [] },
+    });
+    assert.equal(emptyCheck.statusCode, 400);
+
+    const listRes = await app.inject({
+      method: 'GET',
+      url: '/api/audit/tracks',
+    });
+    assert.equal(listRes.statusCode, 200);
+    const body = listRes.json() as { tracks: unknown[] };
+    assert.ok(Array.isArray(body.tracks));
+  } finally {
+    await app.close();
+  }
+});
+
+test('isMixedOrCompilationFolder detects multi-album dumps while keeping real albums intact', () => {
+  const mk = (
+    relativePath: string,
+    album?: string,
+    trackNumber?: number,
+    discNumber = 1
+  ) =>
+    ({
+      id: relativePath,
+      sourcePath: `/m/${relativePath}`,
+      relativePath,
+      fileName: path.basename(relativePath),
+      ext: '.flac',
+      fileSize: 1000,
+      mtimeMs: 0,
+      status: 'pending_scrape',
+      originalMeta: { title: path.basename(relativePath, '.flac'), album, trackNumber, discNumber },
+      scrapedMeta: null,
+      matchedSource: null,
+      albumGroupKey: 'dir::test',
+      targetPath: null,
+      organizedAt: null,
+      organizeMode: null,
+      lastError: null,
+      candidates: [],
+      createdAt: '',
+      updatedAt: '',
+    }) as any;
+
+  // Real single album -> false
+  assert.equal(
+    isMixedOrCompilationFolder([
+      mk('周杰伦 - 范特西/01 - 爱在西元前.flac', '范特西', 1),
+      mk('周杰伦 - 范特西/02 - 爸我回来了.flac', '范特西', 2),
+      mk('周杰伦 - 范特西/03 - 简单爱.flac', '范特西', 3),
+    ]),
+    false
+  );
+
+  // Mixed original albums in same folder -> true
+  assert.equal(
+    isMixedOrCompilationFolder([
+      mk('下载音乐/爱在西元前.flac', '范特西', 1),
+      mk('下载音乐/七里香.flac', '七里香', 4),
+    ]),
+    true
+  );
+
+  // Compilation folder name -> true
+  assert.equal(
+    isMixedOrCompilationFolder([
+      mk('车载无损热歌合集/01. 轨迹.flac', undefined, 1),
+      mk('车载无损热歌合集/02. 海阔天空.flac', undefined, 2),
+    ]),
+    true
+  );
+
+  // Multiple duplicate track numbers on same disc -> true
+  assert.equal(
+    isMixedOrCompilationFolder([
+      mk('混装/01 - A.flac', undefined, 1),
+      mk('混装/01 - B.flac', undefined, 1),
+      mk('混装/02 - C.flac', undefined, 2),
+      mk('混装/02 - D.flac', undefined, 2),
+    ]),
+    true
+  );
 });

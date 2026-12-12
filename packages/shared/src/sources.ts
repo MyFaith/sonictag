@@ -57,15 +57,6 @@ export const SCRAPER_SOURCES: ScraperSourceInfo[] = [
     accentColor: '#EC4899',
   },
   {
-    id: 'musicbrainz',
-    name: 'MusicBrainz',
-    region: 'intl',
-    description: '开源权威音乐元数据数据库，附带 Cover Art Archive 高清封面',
-    supportsLyrics: false,
-    supportsCover: true,
-    accentColor: '#A855F7',
-  },
-  {
     id: 'itunes',
     name: 'Apple Music / iTunes',
     region: 'intl',
@@ -73,6 +64,15 @@ export const SCRAPER_SOURCES: ScraperSourceInfo[] = [
     supportsLyrics: false,
     supportsCover: true,
     accentColor: '#F43F5E',
+  },
+  {
+    id: 'musicbrainz',
+    name: 'MusicBrainz',
+    region: 'intl',
+    description: '开源权威音乐元数据数据库，附带 Cover Art Archive 高清封面',
+    supportsLyrics: false,
+    supportsCover: true,
+    accentColor: '#A855F7',
   },
   {
     id: 'deezer',
@@ -97,6 +97,14 @@ export const SCRAPER_SOURCES: ScraperSourceInfo[] = [
 export const DEFAULT_SOURCE_PRIORITY: ScraperSourceId[] = SCRAPER_SOURCES.map(
   (s) => s.id
 );
+
+export const DEFAULT_ENABLED_SOURCES: ScraperSourceId[] = [
+  'netease',
+  'qq',
+  'kugou',
+  'kuwo',
+  'itunes',
+];
 
 export const SCRAPER_SOURCE_MAP: Record<ScraperSourceId, ScraperSourceInfo> =
   SCRAPER_SOURCES.reduce(

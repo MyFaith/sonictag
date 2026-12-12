@@ -44,7 +44,7 @@ export function resolveAiEndpoint(baseUrl: string, apiType: AiApiType): string {
   return `${trimmed}/v1${suffix}`;
 }
 
-async function callAiModel(
+export async function callAiModel(
   ai: AiSettings,
   systemPrompt: string,
   userPrompt: string,
@@ -195,7 +195,7 @@ export async function testAiConnection(
   };
 }
 
-function extractJsonObject(text: string): unknown {
+export function extractJsonObject(text: string): unknown {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = (fenced ? fenced[1] : text).trim();
   const start = candidate.indexOf('{');

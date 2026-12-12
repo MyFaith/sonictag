@@ -56,6 +56,7 @@ const typeLabels: Record<string, string> = {
   scan: '扫描',
   scrape: '刮削',
   organize: '整理',
+  audit: 'AI 核对',
 };
 
 const organizeModeLabels: Record<string, string> = {

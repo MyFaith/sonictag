@@ -62,9 +62,13 @@ export const useLibraryStore = defineStore('library', () => {
       busyAction.value === 'organize-all' ||
       activeTasks.value.some((t) => t.type === 'organize' && t.scope === 'batch')
   );
+  const isBatchAuditing = computed(() =>
+    activeTasks.value.some((t) => t.type === 'audit')
+  );
   const hasAnyBatchTask = computed(
     () => isBatchScanning.value || isBatchScraping.value || isBatchOrganizing.value
   );
+  const auditRefreshTick = ref(0);
 
   const settlingTrackActions = ref<Map<string, 'scrape' | 'organize'>>(new Map());
 
@@ -81,6 +85,13 @@ export const useLibraryStore = defineStore('library', () => {
     if (settlingTrackActions.value.get(trackId) === 'organize') return true;
     return activeTasks.value.some(
       (t) => t.type === 'organize' && t.trackIds.includes(trackId)
+    );
+  }
+
+  function isTrackAuditing(trackId: string): boolean {
+    if (busyAction.value === `audit:${trackId}`) return true;
+    return activeTasks.value.some(
+      (t) => t.type === 'audit' && t.trackIds.includes(trackId)
     );
   }
 
@@ -366,11 +377,16 @@ export const useLibraryStore = defineStore('library', () => {
         if (evt.phase === 'completed' || evt.phase === 'failed') {
           fetchTracks();
           fetchTasks();
+          if (evt.type === 'audit') {
+            auditRefreshTick.value++;
+          }
           setTimeout(() => {
             if (activeProgress.value?.taskId === evt.taskId) {
               activeProgress.value = null;
             }
           }, 3500);
+        } else if (evt.type === 'audit' && evt.phase === 'progress') {
+          auditRefreshTick.value++;
         }
       },
       (list) => {
@@ -413,9 +429,12 @@ export const useLibraryStore = defineStore('library', () => {
     isBatchScanning,
     isBatchScraping,
     isBatchOrganizing,
+    isBatchAuditing,
+    auditRefreshTick,
     hasAnyBatchTask,
     isTrackScraping,
     isTrackOrganizing,
+    isTrackAuditing,
     isTrackBusy,
     pushToast,
     dismissToast,

@@ -150,7 +150,8 @@ export function bilingualSimilarity(a?: string, b?: string): number {
   for (const sa of partsA) {
     for (const sb of partsB) {
       const sim = tokenSimilarity(sa, sb);
-      const adjusted = sim >= 0.99 ? 0.98 : sim * 0.95;
+      // Cap parenthetical/partial matches below 0.90 so an exact full match (1.0) always wins
+      const adjusted = sim >= 0.99 ? 0.9 : sim * 0.88;
       if (adjusted > best) best = adjusted;
     }
   }

@@ -5,8 +5,10 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   DEFAULT_AI_SETTINGS,
   DEFAULT_AUTOMATION_SETTINGS,
+  DEFAULT_ENABLED_SOURCES,
   DEFAULT_PATH_TEMPLATE,
   DEFAULT_SOURCE_PRIORITY,
+  type AiAuditResult,
   type AiSettings,
   type AppSettings,
   type AutomationSettings,
@@ -46,7 +48,7 @@ const DEFAULT_SETTINGS: AppSettings = {
     lyrics: true,
   },
   sourcePriority: [...DEFAULT_SOURCE_PRIORITY],
-  enabledSources: [...DEFAULT_SOURCE_PRIORITY],
+  enabledSources: [...DEFAULT_ENABLED_SOURCES],
   preferSameAlbumSource: true,
   convertTraditionalToSimplified: true,
   discogsToken: '',
@@ -149,6 +151,7 @@ interface TrackRow {
   organize_mode: string | null;
   last_error: string | null;
   candidates: string;
+  ai_audit: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -223,6 +226,7 @@ export class AppDatabase {
         organize_mode TEXT,
         last_error TEXT,
         candidates TEXT NOT NULL DEFAULT '[]',
+        ai_audit TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -256,6 +260,14 @@ export class AppDatabase {
         AND scraped_meta IS NULL
         AND matched_source IS NULL;
     `);
+
+    // Migrate existing tracks table to include ai_audit column
+    const trackCols = this.db
+      .prepare('PRAGMA table_info(tracks)')
+      .all() as unknown as Array<{ name: string }>;
+    if (!trackCols.some((c) => c.name === 'ai_audit')) {
+      this.db.exec(`ALTER TABLE tracks ADD COLUMN ai_audit TEXT`);
+    }
 
     // Migrate existing task_history table to include details column
     const taskCols = this.db
@@ -313,7 +325,7 @@ export class AppDatabase {
         enabledSources:
           Array.isArray(parsed.enabledSources) && parsed.enabledSources.length > 0
             ? parsed.enabledSources
-            : [...DEFAULT_SOURCE_PRIORITY],
+            : [...DEFAULT_ENABLED_SOURCES],
         ai: normalizeAiSettings(DEFAULT_AI_SETTINGS, parsed.ai),
         automation: normalizeAutomation(DEFAULT_SETTINGS.automation, parsed.automation),
       };
@@ -369,6 +381,7 @@ export class AppDatabase {
       organizeMode: (row.organize_mode as OrganizeMode | null) || null,
       lastError: row.last_error,
       candidates: JSON.parse(row.candidates || '[]') as ScrapeCandidate[],
+      aiAudit: row.ai_audit ? (JSON.parse(row.ai_audit) as AiAuditResult) : null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -571,6 +584,14 @@ export class AppDatabase {
         now,
         id
       );
+    return this.getTrackById(id);
+  }
+
+  updateTrackAiAudit(id: string, audit: AiAuditResult | null): TrackRecord | null {
+    const now = new Date().toISOString();
+    this.db
+      .prepare('UPDATE tracks SET ai_audit = ?, updated_at = ? WHERE id = ?')
+      .run(audit ? JSON.stringify(audit) : null, now, id);
     return this.getTrackById(id);
   }
 

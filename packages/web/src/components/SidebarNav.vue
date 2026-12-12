@@ -1,5 +1,5 @@
 <script lang="ts">
-export type NavTab = 'library' | 'tasks' | 'settings' | 'about';
+export type NavTab = 'library' | 'audit' | 'tasks' | 'settings' | 'about';
 export type SettingsSection =
   | 'directories'
   | 'organize'
@@ -29,6 +29,7 @@ import {
   FolderSync,
   FileText,
   Sparkles,
+  ScanSearch,
   Bot,
   Cpu,
   ShieldCheck,
@@ -148,6 +149,7 @@ const navGroups: NavGroup[] = [
     icon: Library,
     children: [
       { key: 'library', tab: 'library', label: '音乐曲库', icon: Music2 },
+      { key: 'audit', tab: 'audit', label: 'AI 核对', icon: ScanSearch },
       { key: 'tasks', tab: 'tasks', label: '任务日志', icon: Activity },
     ],
   },

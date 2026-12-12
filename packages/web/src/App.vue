@@ -6,6 +6,7 @@ import SidebarNav, {
 } from './components/SidebarNav.vue';
 import ToastContainer from './components/ToastContainer.vue';
 import LibraryView from './views/LibraryView.vue';
+import AuditView from './views/AuditView.vue';
 import SettingsView from './views/SettingsView.vue';
 import TasksView from './views/TasksView.vue';
 import AboutView from './views/AboutView.vue';
@@ -29,6 +30,9 @@ function parseRoute(pathname: string): {
   settingsSection: SettingsSection;
 } {
   const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (normalized === '/audit') {
+    return { tab: 'audit', settingsSection: 'directories' };
+  }
   if (normalized === '/tasks') {
     return { tab: 'tasks', settingsSection: 'directories' };
   }
@@ -89,7 +93,9 @@ function navigateTo(payload: { tab: NavTab; settingsSection?: SettingsSection })
   activeTab.value = payload.tab;
 
   let targetPath = '/';
-  if (payload.tab === 'tasks') {
+  if (payload.tab === 'audit') {
+    targetPath = '/audit';
+  } else if (payload.tab === 'tasks') {
     targetPath = '/tasks';
   } else if (payload.tab === 'about') {
     targetPath = '/about';
@@ -145,11 +151,13 @@ async function handleAuthenticated() {
     '',
     parsed.tab === 'settings'
       ? `/settings/${activeSettingsSection.value}`
-      : parsed.tab === 'tasks'
-        ? '/tasks'
-        : parsed.tab === 'about'
-          ? '/about'
-          : '/'
+      : parsed.tab === 'audit'
+        ? '/audit'
+        : parsed.tab === 'tasks'
+          ? '/tasks'
+          : parsed.tab === 'about'
+            ? '/about'
+            : '/'
   );
   await bootstrapWorkspace();
 }
@@ -222,6 +230,11 @@ onUnmounted(() => {
           v-if="activeTab === 'library'"
           key="library"
           @open-settings="navigateTo({ tab: 'settings', settingsSection: 'directories' })"
+        />
+        <AuditView
+          v-else-if="activeTab === 'audit'"
+          key="audit"
+          @open-ai-settings="navigateTo({ tab: 'settings', settingsSection: 'ai' })"
         />
         <TasksView v-else-if="activeTab === 'tasks'" key="tasks" />
         <AboutView v-else-if="activeTab === 'about'" key="about" />

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type {
+  AuditTrackItem,
   ScraperSourceId,
   TrackMetadata,
   TrackStatus,
@@ -18,6 +19,13 @@ import {
   undoOrganizeBatchTracks,
   undoOrganizeTrack,
 } from '../services/organizer.js';
+import {
+  auditBatchTracks,
+  auditSingleTrack,
+  computeChangedTagFields,
+  computeTrackAuditSnapshotHash,
+  resolveTargetDisplayPath,
+} from '../services/aiAudit.js';
 
 export function registerTrackRoutes(app: FastifyInstance, db: AppDatabase): void {
   app.get<{
@@ -153,5 +161,71 @@ export function registerTrackRoutes(app: FastifyInstance, db: AppDatabase): void
       console.error('[SonicTag] Background undoOrganizeBatchTracks failed:', err);
     });
     return { queued: true, stats: db.getLibraryStats() };
+  });
+
+  app.get<{
+    Querystring: {
+      search?: string;
+    };
+  }>('/api/audit/tracks', async (req) => {
+    const settings = db.getSettings();
+    const tracks = db.listTracks({ search: req.query.search });
+    const items: AuditTrackItem[] = tracks.map((t) => {
+      const targetRelativePath = resolveTargetDisplayPath(t, settings);
+      const currentSnapshotHash = computeTrackAuditSnapshotHash(t, settings);
+      const isAuditStale = Boolean(
+        t.aiAudit && t.aiAudit.snapshotHash !== currentSnapshotHash
+      );
+      return {
+        ...t,
+        targetRelativePath,
+        currentSnapshotHash,
+        isAuditStale,
+        changedTagFields: computeChangedTagFields(t, settings),
+      };
+    });
+    return { tracks: items, stats: db.getLibraryStats() };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/tracks/:id/audit', async (req, reply) => {
+    try {
+      const track = await auditSingleTrack(db, req.params.id);
+      const settings = db.getSettings();
+      const targetRelativePath = resolveTargetDisplayPath(track, settings);
+      const currentSnapshotHash = computeTrackAuditSnapshotHash(track, settings);
+      const item: AuditTrackItem = {
+        ...track,
+        targetRelativePath,
+        currentSnapshotHash,
+        isAuditStale: false,
+        changedTagFields: computeChangedTagFields(track, settings),
+      };
+      return { track: item, stats: db.getLibraryStats() };
+    } catch (err) {
+      return reply.code(400).send({
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  app.post<{
+    Body: { trackIds?: string[] };
+  }>('/api/audit/check', async (req, reply) => {
+    const trackIds = Array.isArray(req.body?.trackIds) ? req.body.trackIds : [];
+    if (trackIds.length === 0) {
+      return reply.code(400).send({
+        error: '请至少选择一首曲目再进行 AI 核对（不支持无限制全库自动消耗 Token）',
+      });
+    }
+    const settings = db.getSettings();
+    if (!settings.ai?.enabled || !settings.ai.apiKey?.trim() || !settings.ai.model?.trim()) {
+      return reply.code(400).send({
+        error: '请先在系统设置 → AI 配置中启用并填写完整的 AI 接口配置',
+      });
+    }
+    void auditBatchTracks(db, trackIds).catch((err) => {
+      console.error('[SonicTag] Background auditBatchTracks failed:', err);
+    });
+    return { queued: true, count: trackIds.length };
   });
 }

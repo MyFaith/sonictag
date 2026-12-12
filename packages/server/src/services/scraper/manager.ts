@@ -14,6 +14,7 @@ import type { AppDatabase } from '../../db.js';
 import { eventHub } from '../events.js';
 import { activeTasks } from '../activeTasks.js';
 import {
+  bilingualSimilarity,
   normalizeText,
   tokenSimilarity,
   type ScrapeQuery,
@@ -244,6 +245,53 @@ function isAlbumMatch(expectedAlbum?: string, candidateAlbum?: string): boolean 
   return tokenSimilarity(expectedAlbum, candidateAlbum) >= 0.65;
 }
 
+const MIXED_FOLDER_NAME_RE =
+  /合集|拼盘|杂锦|串烧|车载|抖音|热歌|金曲榜|排行榜|歌单|\b(?:various\s*artists|va|compilation|top\s*\d+)\b/i;
+
+/**
+ * Detect whether a folder group is actually a mixed/compilation dump of multiple
+ * distinct albums rather than a single coherent album release.
+ */
+export function isMixedOrCompilationFolder(groupTracks: TrackRecord[]): boolean {
+  if (groupTracks.length < 2) return false;
+
+  // 1. Folder name explicitly suggests a compilation/mixed playlist
+  const dir = path.posix.dirname(groupTracks[0].relativePath.replace(/\\/g, '/'));
+  if (dir && dir !== '.' && MIXED_FOLDER_NAME_RE.test(dir)) {
+    return true;
+  }
+
+  // 2. Original embedded metadata already contains >= 2 distinct non-placeholder albums
+  const distinctAlbums: string[] = [];
+  for (const t of groupTracks) {
+    const rawAlb = t.originalMeta.album?.trim();
+    if (!rawAlb || isPlaceholderAlbum(rawAlb)) continue;
+    if (!distinctAlbums.some((existing) => isAlbumMatch(existing, rawAlb))) {
+      distinctAlbums.push(rawAlb);
+      if (distinctAlbums.length >= 2) return true;
+    }
+  }
+
+  // 3. Multiple duplicate track numbers on the same disc (strong multi-album signature)
+  const seenDiscTrack = new Map<string, number>();
+  for (const t of groupTracks) {
+    const trk = t.originalMeta.trackNumber;
+    if (!trk || trk <= 0) continue;
+    const disc = t.originalMeta.discNumber || 1;
+    const key = `${disc}:${trk}`;
+    seenDiscTrack.set(key, (seenDiscTrack.get(key) || 0) + 1);
+  }
+  let duplicateTrackSlots = 0;
+  for (const cnt of seenDiscTrack.values()) {
+    if (cnt >= 2) duplicateTrackSlots++;
+  }
+  if (duplicateTrackSlots >= 2) {
+    return true;
+  }
+
+  return false;
+}
+
 function getBatchAlbumGroupKey(track: TrackRecord): string {
   const dir = path.posix.dirname(track.relativePath.replace(/\\/g, '/'));
   if (dir && dir !== '.') {
@@ -271,6 +319,8 @@ export interface ScrapeTrackOptions {
   parentTaskId?: string;
   /** Optional AI debug metadata passed from batch AI resolution */
   aiDebug?: TaskLogAiDebug;
+  /** When true, skip reading/writing album-level source affinity (for mixed/compilation folders) */
+  skipAlbumAffinity?: boolean;
 }
 
 export async function scrapeSingleTrack(
@@ -288,7 +338,9 @@ export async function scrapeSingleTrack(
   }
 
   const settings = db.getSettings();
-  const albumPreferred = db.getAlbumPreferredSource(track.albumGroupKey);
+  const albumPreferred = options.skipAlbumAffinity
+    ? null
+    : db.getAlbumPreferredSource(track.albumGroupKey);
   const baseEnabledSources = resolveOrderedSources(
     settings,
     albumPreferred,
@@ -564,6 +616,29 @@ export async function scrapeSingleTrack(
       }
     }
 
+    // If query.album was set (e.g. from folder name) and yielded no decent match,
+    // retry top 2 sources without album restriction so bonus/extra tracks in mixed folders
+    // can match their true original album.
+    if (
+      query.album &&
+      !options.onlyUpdateIfAlbumMatches &&
+      !allCandidates.some((c) => c.score >= 60)
+    ) {
+      const noAlbumQuery: ScrapeQuery = { ...query, album: undefined, searchWithAlbum: false };
+      for (const sourceId of sources.slice(0, 2)) {
+        const provider = PROVIDERS[sourceId];
+        if (!provider) continue;
+        try {
+          const results = await provider.search(noAlbumQuery, {
+            discogsToken: settings.discogsToken,
+          });
+          appendScoredResults(sourceId, results);
+        } catch {
+          // Best-effort fallback
+        }
+      }
+    }
+
     // AI fallback for single-track scraping when normal search failed or scored low
     if (
       !options.partOfBatch &&
@@ -689,7 +764,7 @@ export async function scrapeSingleTrack(
       return updated!;
     }
 
-    if (track.albumGroupKey) {
+    if (track.albumGroupKey && !options.skipAlbumAffinity) {
       db.setAlbumPreferredSource(track.albumGroupKey, best.sourceId);
     }
 
@@ -946,33 +1021,21 @@ export async function scrapeBatchTracks(
 
   let succeeded = 0;
   let failed = 0;
-  const scrapedTracks: TrackRecord[] = [];
   const batchSettings = db.getSettings();
-  const orderedSources = resolveOrderedSources(batchSettings, null);
   const aiPreHints = new Map<string, { title: string; artist?: string; album?: string }>();
   const aiPreDebugs = new Map<string, TaskLogAiDebug>();
   const preAlignedTrackIds = new Set<string>();
-  const wholeAlbumAlignedGroups = new Set<string>();
-  const groupAlbumLocks = new Map<string, { sourceId: ScraperSourceId; albumTitle: string }>();
 
   const applyAlignedMatchToGroup = async (
-    groupKey: string,
     groupTracks: TrackRecord[],
-    aligned: NonNullable<Awaited<ReturnType<typeof findBestAlbumTracklistMatch>>>,
-    updateCountersForExisting: boolean
+    aligned: NonNullable<Awaited<ReturnType<typeof findBestAlbumTracklistMatch>>>
   ) => {
-    wholeAlbumAlignedGroups.add(groupKey);
-    groupAlbumLocks.set(groupKey, {
-      sourceId: aligned.release.sourceId,
-      albumTitle: aligned.release.albumTitle,
-    });
     const sourceName = getSourceDisplayName(aligned.release.sourceId);
 
     for (const t of groupTracks) {
       const cand = aligned.matches.get(t.id);
       if (!cand) continue;
 
-      const wasFailed = !t.matchedSource;
       const mergedCandidates = [
         cand,
         ...t.candidates.filter((c) => c.id !== cand.id),
@@ -986,40 +1049,25 @@ export async function scrapeBatchTracks(
       });
       const updated = await applyTrackCandidate(db, t.id, cand.id);
       preAlignedTrackIds.add(t.id);
-
-      const idxInScraped = scrapedTracks.findIndex((s) => s.id === t.id);
-      if (idxInScraped >= 0) {
-        scrapedTracks[idxInScraped] = updated;
-      } else {
-        scrapedTracks.push(updated);
-      }
-
-      if (updateCountersForExisting) {
-        if (wasFailed) {
-          succeeded++;
-          failed = Math.max(0, failed - 1);
-        }
-      } else {
-        succeeded++;
-        db.appendTaskLogEntry(task.id, {
-          trackId: updated.id,
-          fileName: updated.fileName,
-          status: 'succeeded',
-          sourceId: aligned.release.sourceId,
-          sourceName,
-          matchScore: cand.score,
-          aiDebug: aiPreDebugs.get(t.id),
-          fields: updated.scrapedMeta
-            ? buildScrapedFieldDetails(
-                cand,
-                updated.scrapedMeta,
-                batchSettings.scrapeFields,
-                sourceName
-              )
-            : undefined,
-          message: `整专匹配: ${sourceName} · ${aligned.release.albumTitle} (${cand.score}分)`,
-        });
-      }
+      succeeded++;
+      db.appendTaskLogEntry(task.id, {
+        trackId: updated.id,
+        fileName: updated.fileName,
+        status: 'succeeded',
+        sourceId: aligned.release.sourceId,
+        sourceName,
+        matchScore: cand.score,
+        aiDebug: aiPreDebugs.get(t.id),
+        fields: updated.scrapedMeta
+          ? buildScrapedFieldDetails(
+              cand,
+              updated.scrapedMeta,
+              batchSettings.scrapeFields,
+              sourceName
+            )
+          : undefined,
+        message: `整专匹配: ${sourceName} · ${aligned.release.albumTitle} (${cand.score}分)`,
+      });
     }
   };
 
@@ -1030,6 +1078,13 @@ export async function scrapeBatchTracks(
       const list = folderGroups.get(key) || [];
       list.push(t);
       folderGroups.set(key, list);
+    }
+
+    const mixedFolderKeys = new Set<string>();
+    for (const [groupKey, groupTracks] of folderGroups.entries()) {
+      if (isMixedOrCompilationFolder(groupTracks)) {
+        mixedFolderKeys.add(groupKey);
+      }
     }
 
     // If AI 'always' mode is enabled, resolve each folder group once before scraping
@@ -1072,6 +1127,7 @@ export async function scrapeBatchTracks(
     // follows the exact same source priority and retains full multi-source candidates.
     for (const [groupKey, groupTracks] of folderGroups.entries()) {
       if (groupTracks.length < 2) continue;
+      if (mixedFolderKeys.has(groupKey)) continue;
       const placeholderCount = groupTracks.filter((t) =>
         isPlaceholderTitle(t.originalMeta.title)
       ).length;
@@ -1113,10 +1169,12 @@ export async function scrapeBatchTracks(
         albumSources
       );
       if (aligned && aligned.matches.size >= Math.max(2, Math.ceil(groupTracks.length * 0.65))) {
-        await applyAlignedMatchToGroup(groupKey, groupTracks, aligned, false);
+        await applyAlignedMatchToGroup(groupTracks, aligned);
       }
     }
 
+    // Scrape each track independently so every track matches its own true album,
+    // cover, year, and trackNumber even if multiple albums or bonus tracks share a folder.
     for (let i = 0; i < targets.length; i++) {
       const track = targets[i];
       if (preAlignedTrackIds.has(track.id)) {
@@ -1136,37 +1194,16 @@ export async function scrapeBatchTracks(
       }
       try {
         const preHint = aiPreHints.get(track.id);
-        const groupLock = groupAlbumLocks.get(getBatchAlbumGroupKey(track));
         const updated = await scrapeSingleTrack(db, track.id, {
           partOfBatch: true,
           parentTaskId: task.id,
-          preferredSource: groupLock?.sourceId,
-          onlyUpdateIfAlbumMatches: groupLock?.albumTitle,
-          queryOverride: preHint
-            ? {
-                ...preHint,
-                album: groupLock?.albumTitle || preHint.album,
-              }
-            : groupLock
-              ? (() => {
-                  const eff = resolveEffectiveQueryMeta(
-                    track.relativePath,
-                    track.fileName,
-                    track.originalMeta
-                  );
-                  return {
-                    title: eff.title,
-                    artist: eff.artist,
-                    album: groupLock.albumTitle,
-                  };
-                })()
-              : undefined,
-          searchWithAlbum: Boolean(groupLock?.albumTitle || preHint?.album),
+          skipAlbumAffinity: true,
+          queryOverride: preHint,
+          searchWithAlbum: Boolean(preHint?.album),
           aiDebug: aiPreDebugs.get(track.id),
         });
         if (updated.matchedSource) {
           succeeded++;
-          scrapedTracks.push(updated);
         } else {
           failed++;
         }
@@ -1202,279 +1239,117 @@ export async function scrapeBatchTracks(
       }
     }
 
-    // Group all target tracks by folder/album for whole-album alignment & consensus
-    const allGroups = new Map<string, TrackRecord[]>();
-    for (const t of targets) {
-      const latest = db.getTrackById(t.id) || t;
-      const key = getBatchAlbumGroupKey(latest);
-      const list = allGroups.get(key) || [];
-      list.push(latest);
-      allGroups.set(key, list);
+    // AI fallback for tracks that failed to match during per-track scraping
+    if (
+      batchSettings.ai?.enabled &&
+      batchSettings.ai.mode === 'fallback' &&
+      batchSettings.ai.apiKey
+    ) {
+      for (const groupTracks of folderGroups.values()) {
+        const refreshedGroup = groupTracks.map((t) => db.getTrackById(t.id) || t);
+        const unmatched = refreshedGroup.filter((t) => !t.matchedSource);
+        if (unmatched.length === 0) continue;
+
+        const dir = path.posix.dirname(groupTracks[0].relativePath.replace(/\\/g, '/'));
+        const aiOutcome = await resolveTracksWithAi(
+          batchSettings.ai,
+          unmatched,
+          dir === '.' ? undefined : dir
+        );
+        if (aiOutcome.result) {
+          for (const item of aiOutcome.result.tracks) {
+            const target = unmatched[item.index];
+            if (!target) continue;
+            const parsedQuery = {
+              title: item.title,
+              artist: item.artist || aiOutcome.result.artist,
+              album: item.album || aiOutcome.result.album,
+            };
+            const retried = await scrapeSingleTrack(db, target.id, {
+              partOfBatch: true,
+              parentTaskId: task.id,
+              skipAlbumAffinity: true,
+              queryOverride: parsedQuery,
+              searchWithAlbum: Boolean(parsedQuery.album),
+              aiDebug: {
+                used: true,
+                mode: batchSettings.ai.mode,
+                ...aiOutcome.debug,
+                parsedQuery,
+              },
+            });
+            if (retried.matchedSource) {
+              succeeded++;
+              failed = Math.max(0, failed - 1);
+            }
+          }
+        }
+      }
     }
 
-    for (const [groupKey, groupTracks] of allGroups.entries()) {
-      if (groupTracks.length < 2) continue;
-      if (wholeAlbumAlignedGroups.has(groupKey)) continue;
+    // Same-album edition unification: if multiple tracks in this batch matched variant
+    // editions of the SAME album (e.g. "风继续吹 (1983)", "Leslie(风继续吹) (1988)", and
+    // Kugou "风继续吹" without year), unify them to the cleanest canonical edition without
+    // ever touching tracks that belong to a different album (like "张国荣的一片痴").
+    const refreshedAll = targets
+      .map((t) => db.getTrackById(t.id) || t)
+      .filter((t) => Boolean(t.scrapedMeta?.album?.trim()));
 
-      const first = groupTracks[0];
-      const firstEffective = resolveEffectiveQueryMeta(
-        first.relativePath,
-        first.fileName,
-        first.originalMeta
-      );
-      const expectedAlbum = firstEffective.album;
-      if (!expectedAlbum) continue;
-
-      const rawOrigAlbumArtist = first.originalMeta.albumArtist?.trim();
-      const rawArtist =
-        (!isPlaceholderArtist(rawOrigAlbumArtist) ? rawOrigAlbumArtist : undefined) ||
-        firstEffective.artist;
-      const expectedArtists: string[] = [];
-      if (rawArtist) {
-        expectedArtists.push(rawArtist);
-        const aliases = await resolveDynamicArtistAliases(rawArtist);
-        expectedArtists.push(...aliases);
-      }
-
-      const isCleanTrackMatch = (t: TrackRecord, albumName: string, artists: string[]): boolean => {
-        if (!t.matchedSource || !t.scrapedMeta?.album) return false;
-        if (!isAlbumMatch(albumName, t.scrapedMeta.album)) return false;
-        if (artists.length > 0 && t.scrapedMeta.artist) {
-          const artSim = Math.max(
-            ...artists.map((a) => tokenSimilarity(a, t.scrapedMeta!.artist))
-          );
-          if (artSim < 0.4) return false;
+    const editionClusters: TrackRecord[][] = [];
+    for (const t of refreshedAll) {
+      const tAlb = t.scrapedMeta!.album!.trim();
+      const tArt = (t.scrapedMeta!.albumArtist || t.scrapedMeta!.artist || '').trim();
+      let placed = false;
+      for (const cluster of editionClusters) {
+        const rep = cluster[0];
+        const repAlb = rep.scrapedMeta!.album!.trim();
+        const repArt = (rep.scrapedMeta!.albumArtist || rep.scrapedMeta!.artist || '').trim();
+        const albMatch =
+          normalizeText(tAlb) === normalizeText(repAlb) ||
+          bilingualSimilarity(tAlb, repAlb) >= 0.85;
+        const artMatch = !tArt || !repArt || bilingualSimilarity(tArt, repArt) >= 0.6;
+        if (albMatch && artMatch) {
+          cluster.push(t);
+          placed = true;
+          break;
         }
-        return true;
+      }
+      if (!placed) {
+        editionClusters.push([t]);
+      }
+    }
+
+    for (const cluster of editionClusters) {
+      if (cluster.length < 2) continue;
+
+      const scoreEditionRep = (t: TrackRecord): number => {
+        const alb = t.scrapedMeta?.album?.trim() || '';
+        const topCand = t.candidates[0];
+        let s = 0;
+        if (topCand?.year) s += 40; // Prefer tracks whose scraper actually returned a release year
+        if (t.scrapedMeta?.year) s += 15;
+        if (t.scrapedMeta?.coverUrl) s += 20;
+        if (t.scrapedMeta?.albumArtist) s += 10;
+        // Prefer clean album titles without extra prefix/parentheses like "Leslie(风继续吹)"
+        if (!/[()（）[\]【】]/.test(alb)) s += 25;
+        s -= Math.min(20, alb.length * 0.2);
+        return s;
       };
 
-      const cleanMatchedCount = groupTracks.filter((t) =>
-        isCleanTrackMatch(t, expectedAlbum, expectedArtists)
-      ).length;
+      const canonical = [...cluster].sort((a, b) => scoreEditionRep(b) - scoreEditionRep(a))[0];
+      const canonicalAlbum = canonical.scrapedMeta?.album;
+      const canonicalArtist = canonical.scrapedMeta?.albumArtist || canonical.scrapedMeta?.artist;
+      const canonicalYear = canonical.scrapedMeta?.year;
+      const canonicalCoverUrl = canonical.scrapedMeta?.coverUrl;
 
-      // If less than 60% of tracks cleanly matched the expected artist+album
-      // (e.g. English-translated SACD tags on a Chinese album), try whole-album tracklist alignment.
-      if (cleanMatchedCount / groupTracks.length < 0.6) {
-        const aligned = await findBestAlbumTracklistMatch(
-          groupTracks,
-          expectedAlbum,
-          expectedArtists,
-          orderedSources
-        );
-        if (aligned) {
-          await applyAlignedMatchToGroup(groupKey, groupTracks, aligned, true);
-          continue;
-        }
-      }
-
-      // AI fallback for batch group if enabled and tracks are still unmatched or mismatched
-      if (
-        batchSettings.ai?.enabled &&
-        batchSettings.ai.mode === 'fallback' &&
-        batchSettings.ai.apiKey
-      ) {
-        const refreshedGroup = groupTracks.map((t) => db.getTrackById(t.id) || t);
-        const remainingNeedFix = refreshedGroup.filter(
-          (t) => !isCleanTrackMatch(t, expectedAlbum, expectedArtists)
-        );
-        if (remainingNeedFix.length > 0) {
-          const dir = path.posix.dirname(first.relativePath.replace(/\\/g, '/'));
-          const aiOutcome = await resolveTracksWithAi(
-            batchSettings.ai,
-            refreshedGroup,
-            dir === '.' ? undefined : dir
-          );
-          if (aiOutcome.result) {
-            for (const item of aiOutcome.result.tracks) {
-              const target = refreshedGroup[item.index];
-              if (!target) continue;
-              if (isCleanTrackMatch(target, expectedAlbum, expectedArtists)) continue;
-              const wasFailed = !target.matchedSource;
-              const parsedQuery = {
-                title: item.title,
-                artist: item.artist || aiOutcome.result.artist,
-                album: item.album || aiOutcome.result.album || expectedAlbum,
-              };
-              const retried = await scrapeSingleTrack(db, target.id, {
-                partOfBatch: true,
-                parentTaskId: task.id,
-                queryOverride: parsedQuery,
-                searchWithAlbum: Boolean(parsedQuery.album),
-                aiDebug: {
-                  used: true,
-                  mode: batchSettings.ai.mode,
-                  ...aiOutcome.debug,
-                  parsedQuery,
-                },
-              });
-              if (wasFailed && retried.matchedSource) {
-                succeeded++;
-                failed = Math.max(0, failed - 1);
-              }
-            }
-          }
-        }
-      }
-    }
-
-    // Album + source consensus alignment: if most tracks in the same folder/album matched
-    // a dominant album, align any remaining outlier tracks (including those from a different
-    // scraper source) to that same consensus album AND dominant source, and unify album-level
-    // metadata (album, albumArtist, year) so organizing keeps the entire album together.
-    const groups = new Map<string, TrackRecord[]>();
-    for (const t of scrapedTracks) {
-      const key = getBatchAlbumGroupKey(t);
-      const latest = db.getTrackById(t.id) || t;
-      const list = groups.get(key) || [];
-      list.push(latest);
-      groups.set(key, list);
-    }
-
-    for (const [groupKey, groupTracks] of groups.entries()) {
-      if (groupTracks.length < 2) continue;
-      if (!wholeAlbumAlignedGroups.has(groupKey)) {
-        const counts = new Map<string, { display: string; count: number }>();
-        for (const t of groupTracks) {
-          const album = t.scrapedMeta?.album?.trim();
-          if (!album) continue;
-          const norm = normalizeText(album);
-          if (!norm) continue;
-          const entry = counts.get(norm);
-          if (entry) {
-            entry.count++;
-          } else {
-            counts.set(norm, { display: album, count: 1 });
-          }
-        }
-
-        const ranked = Array.from(counts.values()).sort((a, b) => b.count - a.count);
-        const top = ranked[0];
-        if (!top || top.count < 2) continue;
-        if (ranked[1] && ranked[1].count === top.count) continue;
-
-        const consensusAlbum = top.display;
-        // Find the dominant scraper source among tracks that matched the consensus album
-        const sourceCounts = new Map<ScraperSourceId, number>();
-        for (const t of groupTracks) {
-          if (!t.matchedSource || !isAlbumMatch(consensusAlbum, t.scrapedMeta?.album)) continue;
-          sourceCounts.set(t.matchedSource, (sourceCounts.get(t.matchedSource) || 0) + 1);
-        }
-        const fullCoverageSource = orderedSources.find((srcId) =>
-          groupTracks.every(
-            (t) =>
-              t.matchedSource === srcId ||
-              t.candidates.some(
-                (c) =>
-                  c.sourceId === srcId &&
-                  isAlbumMatch(consensusAlbum, c.album) &&
-                  c.score >= 60
-              )
-          )
-        );
-
-        const dominantSource =
-          fullCoverageSource ||
-          Array.from(sourceCounts.entries()).sort((a, b) => {
-            if (b[1] !== a[1]) return b[1] - a[1];
-            return orderedSources.indexOf(a[0]) - orderedSources.indexOf(b[0]);
-          })[0]?.[0];
-
-        const outliers = groupTracks.filter(
-          (t) =>
-            !isAlbumMatch(consensusAlbum, t.scrapedMeta?.album) ||
-            (dominantSource && t.matchedSource !== dominantSource)
-        );
-
-        for (const outlier of outliers) {
-          const eff = resolveEffectiveQueryMeta(
-            outlier.relativePath,
-            outlier.fileName,
-            outlier.originalMeta
-          );
-          const titleHint = eff.title;
-          const sameSourceCandidate = dominantSource
-            ? outlier.candidates.find(
-                (c) =>
-                  c.sourceId === dominantSource &&
-                  isAlbumMatch(consensusAlbum, c.album) &&
-                  (c.score >= 60 || tokenSimilarity(titleHint, c.title) >= 0.55)
-              )
-            : undefined;
-          if (sameSourceCandidate) {
-            await applyTrackCandidate(db, outlier.id, sameSourceCandidate.id);
-            continue;
-          }
-
-          if (!isAlbumMatch(consensusAlbum, outlier.scrapedMeta?.album)) {
-            const anySourceMatch = outlier.candidates.find(
-              (c) =>
-                isAlbumMatch(consensusAlbum, c.album) &&
-                (c.score >= 60 || tokenSimilarity(titleHint, c.title) >= 0.55)
-            );
-            if (anySourceMatch) {
-              await applyTrackCandidate(db, outlier.id, anySourceMatch.id);
-              continue;
-            }
-          }
-
-          await scrapeSingleTrack(db, outlier.id, {
-            partOfBatch: true,
-            parentTaskId: task.id,
-            preferredSource: dominantSource,
-            queryOverride: {
-              title: titleHint,
-              artist: eff.artist,
-              album: consensusAlbum,
-            },
-            searchWithAlbum: true,
-            onlyUpdateIfAlbumMatches: consensusAlbum,
-          });
-        }
-      }
-
-      // Unify album-level fields (album, albumArtist, year) across tracks in the folder
-      // that share the consensus album so organizing always outputs to one unified folder.
-      const refreshed = groupTracks.map((t) => db.getTrackById(t.id) || t);
-      const albumGroups = new Map<string, TrackRecord[]>();
-      for (const t of refreshed) {
-        const alb = t.scrapedMeta?.album?.trim();
-        if (!alb) continue;
-        const norm = normalizeText(alb);
-        const list = albumGroups.get(norm) || [];
-        list.push(t);
-        albumGroups.set(norm, list);
-      }
-      const dominantGroup = Array.from(albumGroups.values()).sort(
-        (a, b) => b.length - a.length
-      )[0];
-      if (!dominantGroup || dominantGroup.length < 2 || dominantGroup.length < Math.ceil(refreshed.length * 0.6)) {
-        continue;
-      }
-
-      const canonicalTrack =
-        dominantGroup.find(
-          (t) => t.scrapedMeta?.albumArtist && t.scrapedMeta?.year && t.scrapedMeta?.coverUrl
-        ) ||
-        dominantGroup.find((t) => t.scrapedMeta?.albumArtist && t.scrapedMeta?.year) ||
-        dominantGroup[0];
-      const canonicalAlbum = canonicalTrack.scrapedMeta?.album;
-      const canonicalAlbumArtist = canonicalTrack.scrapedMeta?.albumArtist;
-      const canonicalYear = canonicalTrack.scrapedMeta?.year;
-      const canonicalCoverUrl = canonicalTrack.scrapedMeta?.coverUrl;
-
-      for (const t of refreshed) {
+      for (const t of cluster) {
         if (!t.scrapedMeta) continue;
-        const isDifferentAlbum =
-          canonicalAlbum && !isAlbumMatch(canonicalAlbum, t.scrapedMeta.album);
         const nextMeta: TrackMetadata = {
           ...t.scrapedMeta,
           album: canonicalAlbum || t.scrapedMeta.album,
-          albumArtist: canonicalAlbumArtist || t.scrapedMeta.albumArtist,
+          albumArtist: canonicalArtist || t.scrapedMeta.albumArtist,
           year: canonicalYear ?? t.scrapedMeta.year,
-          coverUrl:
-            isDifferentAlbum && canonicalCoverUrl
-              ? canonicalCoverUrl
-              : t.scrapedMeta.coverUrl,
+          coverUrl: canonicalCoverUrl || t.scrapedMeta.coverUrl,
         };
         if (
           nextMeta.album !== t.scrapedMeta.album ||

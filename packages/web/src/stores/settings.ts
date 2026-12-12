@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import {
   DEFAULT_AI_SETTINGS,
   DEFAULT_AUTOMATION_SETTINGS,
+  DEFAULT_ENABLED_SOURCES,
   DEFAULT_PATH_TEMPLATE,
   DEFAULT_SOURCE_PRIORITY,
   type AppSettings,
@@ -37,7 +38,7 @@ export const useSettingsStore = defineStore('settings', () => {
       lyrics: true,
     },
     sourcePriority: [...DEFAULT_SOURCE_PRIORITY],
-    enabledSources: [...DEFAULT_SOURCE_PRIORITY],
+    enabledSources: [...DEFAULT_ENABLED_SOURCES],
     preferSameAlbumSource: true,
     convertTraditionalToSimplified: true,
     discogsToken: '',

@@ -84,6 +84,45 @@ export interface ScrapeCandidate {
   duration?: number;
 }
 
+export interface AiAuditFieldCheck {
+  field:
+    | 'fileName'
+    | 'title'
+    | 'artist'
+    | 'albumArtist'
+    | 'album'
+    | 'year'
+    | 'trackNumber'
+    | 'discNumber'
+    | 'genre'
+    | 'cover'
+    | 'lyrics';
+  label: string;
+  status: 'ok' | 'warn' | 'error';
+  detail: string;
+}
+
+export interface AiAuditResult {
+  /** 0 - 100 accuracy score */
+  accuracy: number;
+  /** Short verdict label such as 高度准确 / 存在疑点 / 明显错配 */
+  verdict: string;
+  /** Overall summary from AI */
+  summary: string;
+  /** Field-level check details (filename, tags, cover, lyrics) */
+  checks: AiAuditFieldCheck[];
+  /** Actionable issues found */
+  issues: string[];
+  /** Cover URL probe status captured during audit */
+  coverAccessible?: boolean | null;
+  /** Snapshot hash of original + target metadata/paths to detect staleness */
+  snapshotHash: string;
+  /** Model used for this check */
+  model?: string;
+  /** ISO timestamp */
+  checkedAt: string;
+}
+
 export interface TrackRecord {
   id: string;
   sourcePath: string;
@@ -102,8 +141,17 @@ export interface TrackRecord {
   organizeMode: OrganizeMode | null;
   lastError: string | null;
   candidates: ScrapeCandidate[];
+  aiAudit?: AiAuditResult | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AuditTrackItem extends TrackRecord {
+  targetRelativePath: string;
+  currentSnapshotHash: string;
+  isAuditStale: boolean;
+  /** Tag keys that genuinely differ after considering convertTraditionalToSimplified */
+  changedTagFields?: string[];
 }
 
 export interface AutomationSettings {
@@ -262,7 +310,7 @@ export interface LibraryStats {
 
 export interface TaskProgressEvent {
   taskId: string;
-  type: 'scan' | 'scrape' | 'organize';
+  type: 'scan' | 'scrape' | 'organize' | 'audit';
   scope?: 'single' | 'batch';
   phase: 'started' | 'progress' | 'completed' | 'failed';
   current: number;
@@ -275,7 +323,7 @@ export interface TaskProgressEvent {
 
 export interface ActiveTaskState {
   taskId: string;
-  type: 'scan' | 'scrape' | 'organize';
+  type: 'scan' | 'scrape' | 'organize' | 'audit';
   scope: 'single' | 'batch';
   trackIds: string[];
   current: number;
@@ -336,7 +384,7 @@ export interface TaskLogEntry {
 
 export interface TaskHistoryItem {
   id: string;
-  type: 'scan' | 'scrape' | 'organize';
+  type: 'scan' | 'scrape' | 'organize' | 'audit';
   status: 'running' | 'completed' | 'failed';
   summary: string;
   processed: number;
