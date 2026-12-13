@@ -2,12 +2,12 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --text-xs: 0.8125rem;
-  --text-sm: 0.9375rem;
-  --text-base: 1.0625rem;
-  --text-lg: 1.1875rem;
-  --text-xl: 1.375rem;
-  --text-2xl: 1.625rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
 }
 
 :root {
@@ -68,17 +68,17 @@ body {
   background-color: var(--color-background);
   color: var(--color-foreground);
   font-family: var(--font-body);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.55;
   transition: background-color 180ms ease, color 180ms ease;
 }
 
-/* Lift micro-text badges from 10px/11px to crisp readable sizes */
+/* Lift micro-text badges from 10px/11px to balanced readable sizes */
 .text-\[10px\] {
-  font-size: 11.5px;
+  font-size: 11px;
 }
 .text-\[11px\] {
-  font-size: 12.5px;
+  font-size: 12px;
 }
 
 .font-mono-code {

@@ -16,65 +16,77 @@ const cards: Array<{
   label: string;
   key: keyof LibraryStats;
   icon: typeof Music;
-  accent: string;
+  iconAccent: string;
+  badgeActive: string;
 }> = [
   {
     id: 'all',
     label: '全部曲目',
     key: 'total',
     icon: Music,
-    accent: 'text-slate-700 dark:text-slate-200',
+    iconAccent: 'text-slate-500 dark:text-slate-300',
+    badgeActive: 'bg-[#DB2777]/15 text-[#BE185D] dark:bg-[#EC4899]/25 dark:text-pink-200',
   },
   {
     id: 'pending_scrape',
     label: '待刮削',
     key: 'pendingScrape',
     icon: Sparkles,
-    accent: 'text-[#DB2777] dark:text-[#EC4899]',
+    iconAccent: 'text-[#DB2777] dark:text-[#EC4899]',
+    badgeActive: 'bg-[#DB2777]/15 text-[#BE185D] dark:bg-[#EC4899]/25 dark:text-pink-200',
   },
   {
     id: 'pending_organize',
     label: '待整理',
     key: 'pendingOrganize',
     icon: FolderInput,
-    accent: 'text-[#2563EB] dark:text-[#3B82F6]',
+    iconAccent: 'text-[#2563EB] dark:text-[#3B82F6]',
+    badgeActive: 'bg-[#DB2777]/15 text-[#BE185D] dark:bg-[#EC4899]/25 dark:text-pink-200',
   },
   {
     id: 'organized',
     label: '已整理',
     key: 'organized',
     icon: CheckCircle2,
-    accent: 'text-emerald-600 dark:text-emerald-400',
+    iconAccent: 'text-emerald-600 dark:text-emerald-400',
+    badgeActive: 'bg-[#DB2777]/15 text-[#BE185D] dark:bg-[#EC4899]/25 dark:text-pink-200',
   },
 ];
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+  <div class="flex flex-wrap items-center gap-2">
     <button
       v-for="card in cards"
       :key="card.id"
       type="button"
       :class="[
-        'group interactive-lift flex cursor-pointer items-center justify-between rounded-xl border p-4 text-left',
+        'interactive-press inline-flex h-8.5 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors',
         activeStatus === card.id
-          ? 'border-[#DB2777] bg-white shadow-sm ring-1 ring-inset ring-[#DB2777]/25 dark:border-[#EC4899] dark:bg-[#192134] dark:shadow-none dark:ring-[#EC4899]/30'
-          : 'border-slate-200 bg-white/90 hover:border-slate-300 hover:bg-white hover:shadow-xs dark:border-white/[0.08] dark:bg-[#192134]/70 dark:hover:border-white/[0.16] dark:hover:bg-[#192134]',
+          ? 'border-[#DB2777] bg-pink-50 text-[#BE185D] dark:border-[#EC4899] dark:bg-[#EC4899]/15 dark:text-pink-200'
+          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50 dark:border-white/[0.08] dark:bg-[#192134] dark:text-slate-300 dark:hover:border-white/[0.16] dark:hover:bg-white/[0.06]',
       ]"
       @click="emit('select', card.id)"
     >
-      <div>
-        <p class="text-xs font-medium text-slate-500 dark:text-slate-400">{{ card.label }}</p>
-        <p class="mt-1 text-2xl font-semibold tabular-nums text-slate-900 dark:text-white">
-          {{ stats[card.key] }}
-        </p>
-      </div>
-      <div
-        class="spring-icon flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 dark:bg-white/[0.04]"
-        :class="card.accent"
+      <component
+        :is="card.icon"
+        :class="[
+          'h-3.5 w-3.5 shrink-0',
+          activeStatus === card.id ? 'text-[#DB2777] dark:text-[#EC4899]' : card.iconAccent,
+        ]"
+        aria-hidden="true"
+      />
+      <span>{{ card.label }}</span>
+      <span
+        :class="[
+          'rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none tabular-nums',
+          activeStatus === card.id
+            ? card.badgeActive
+            : 'bg-slate-100 text-slate-500 dark:bg-white/[0.08] dark:text-slate-400',
+        ]"
       >
-        <component :is="card.icon" class="h-5 w-5" aria-hidden="true" />
-      </div>
+        {{ stats[card.key] }}
+      </span>
     </button>
   </div>
 </template>

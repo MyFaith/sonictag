@@ -155,7 +155,7 @@ function normalizeChecks(rawChecks: unknown): AiAuditFieldCheck[] {
       if (!item || typeof item !== 'object') continue;
       const obj = item as Record<string, unknown>;
       const field = obj.field as AiAuditFieldCheck['field'];
-      if (!VALID_FIELDS.has(field)) continue;
+      if (!VALID_FIELDS.has(field) || field === 'fileName') continue;
       const status: AiAuditFieldCheck['status'] =
         obj.status === 'error' || obj.status === 'warn' ? obj.status : 'ok';
       const detail =
@@ -237,9 +237,10 @@ export async function auditSingleTrack(
   const targetLyricsSnippet = extractLyricsSnippet(effectiveMeta.lyrics);
 
   const systemPrompt = [
-    '你是一个严谨且简洁的音乐曲库质检专家。请核对单首音乐的「整理前原始信息」与「刮削/整理后信息」（含文件名、全部标签、封面与歌词），给出准确率百分比（0-100）。',
+    '你是一个严谨且简洁的音乐曲库质检专家。请核对单首音乐的「整理前原始信息」与「刮削/整理后信息」（含全部标签、封面与歌词），给出准确率百分比（0-100）。',
     '重要判定规则：',
     '1. 属于「合理规范化/平台版本正常差异」的改动，对应字段 check 的 status 必须标为 "ok"，不要扣分，也不要写入 issues：',
+    '   - 文件名与目录路径变动（original.fileName / relativePath 与 target.targetRelativePath 不同）是整理按模板重命名的必然行为，不属于核对差异项，绝不扣分、绝不写入 issues；原文件名仅用于辅助识别这首歌原本是什么曲目；',
     '   - 简繁转换（軌跡→轨迹）、外文+中文归一化（Jay Chou (周杰倫)→周杰伦）、补充原本缺失的专辑艺人（—→陶喆）、流派英文转中文（Pop→国语流行乐）、纯音乐/钢琴版/伴奏版没有歌词；',
     '   - 纯音轨号顺延差异：只要歌名、歌手、专辑与歌词匹配准确，且同碟没有重号冲突（duplicateTrackNumberInAlbum 为 false），因数字流媒体版本多/少前奏或加曲导致的音轨号顺延（如 11→12、13→14）属于正常现象，trackNumber 标为 "ok"（可注明"流媒体曲序差异"），不要扣分也不要写入 issues；',
     '   - 同专辑年份微差：若原本无年份现已补全，或专辑名实质一致仅因实体版/数字再版/跨年发行导致年份不同（如 1992 原版 vs 2002 重制版），year 标为 "ok"，不要扣分。',
@@ -252,7 +253,7 @@ export async function auditSingleTrack(
     '   - 普通人声歌曲缺少歌词，或歌词正文与歌名明显不符（如歌名为《轨迹》却出现《彩虹》歌词）。',
     '3. 输出务必精炼：summary 用 1 句话概括结论；issues 只列真正的问题（每条不超过 20 字，无问题则为空数组 []）；checks 中 detail 控制在 15 字以内。',
     '4. 必须严格输出合法 JSON（不要 markdown 说明文字）：',
-    '{"accuracy":95,"verdict":"高度准确","summary":"1句话中文总结","checks":[{"field":"fileName","status":"ok|warn|error","detail":"简短说明"},{"field":"title","status":"ok|warn|error","detail":"..."},{"field":"artist","status":"ok|warn|error","detail":"..."},{"field":"albumArtist","status":"ok|warn|error","detail":"..."},{"field":"album","status":"ok|warn|error","detail":"..."},{"field":"year","status":"ok|warn|error","detail":"..."},{"field":"trackNumber","status":"ok|warn|error","detail":"..."},{"field":"discNumber","status":"ok|warn|error","detail":"..."},{"field":"genre","status":"ok|warn|error","detail":"..."},{"field":"cover","status":"ok|warn|error","detail":"..."},{"field":"lyrics","status":"ok|warn|error","detail":"..."}],"issues":["简短问题点"]}',
+    '{"accuracy":95,"verdict":"高度准确","summary":"1句话中文总结","checks":[{"field":"title","status":"ok|warn|error","detail":"简短说明"},{"field":"artist","status":"ok|warn|error","detail":"..."},{"field":"albumArtist","status":"ok|warn|error","detail":"..."},{"field":"album","status":"ok|warn|error","detail":"..."},{"field":"year","status":"ok|warn|error","detail":"..."},{"field":"trackNumber","status":"ok|warn|error","detail":"..."},{"field":"discNumber","status":"ok|warn|error","detail":"..."},{"field":"genre","status":"ok|warn|error","detail":"..."},{"field":"cover","status":"ok|warn|error","detail":"..."},{"field":"lyrics","status":"ok|warn|error","detail":"..."}],"issues":["简短问题点"]}',
   ].join('\n');
 
   const comparisonPayload = {

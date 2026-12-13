@@ -49,6 +49,7 @@ interface CompareRow {
   target: string;
   changed: boolean;
   convertedOnly: boolean;
+  isReferenceOnly?: boolean;
   mono?: boolean;
 }
 
@@ -65,8 +66,9 @@ const compareRows = computed<CompareRow[]>(() => {
       label: '文件名',
       orig: props.track.fileName || '—',
       target: targetFileName.value || '—',
-      changed: fileNameChanged.value,
+      changed: false,
       convertedOnly: false,
+      isReferenceOnly: true,
       mono: true,
     },
   ];
@@ -92,9 +94,13 @@ const changedTagCount = computed(
   () => compareRows.value.filter((r) => r.key !== 'fileName' && r.changed).length
 );
 
-// Only surface genuine warnings/errors (prioritize error over warn, deduplicated)
+const auditChecks = computed(() =>
+  (props.track.aiAudit?.checks || []).filter((c) => c.field !== 'fileName')
+);
+
+// Only surface genuine warnings/errors (prioritize error over warn, exclude filename rename)
 const problemChecks = computed(() => {
-  const list = (props.track.aiAudit?.checks || []).filter((c) => c.status !== 'ok');
+  const list = auditChecks.value.filter((c) => c.status !== 'ok');
   return [...list].sort((a, b) => (a.status === 'error' ? -1 : b.status === 'error' ? 1 : 0));
 });
 
@@ -294,20 +300,13 @@ function onDetailLeave(el: Element, done: () => void) {
             </template>
           </div>
 
-          <!-- Line 2: Filename + Diff Summary -->
+          <!-- Line 2: Filename + Tag Diff Summary -->
           <div class="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
             <span
               class="font-mono-code max-w-[320px] truncate"
               :title="track.fileName"
             >
               {{ track.fileName }}
-            </span>
-
-            <span
-              v-if="fileNameChanged"
-              class="shrink-0 text-[11px] font-medium text-amber-700 dark:text-amber-300"
-            >
-              · 文件名变动
             </span>
 
             <span
@@ -455,7 +454,13 @@ function onDetailLeave(el: Element, done: () => void) {
               </td>
               <td class="whitespace-nowrap px-3 py-1.5">
                 <span
-                  v-if="row.changed"
+                  v-if="row.isReferenceOnly"
+                  class="text-[11px] text-slate-400 dark:text-slate-500"
+                >
+                  {{ fileNameChanged ? '按模板命名' : '一致' }}
+                </span>
+                <span
+                  v-else-if="row.changed"
                   class="inline-block whitespace-nowrap rounded bg-amber-200/80 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:bg-amber-500/25 dark:text-amber-200"
                 >
                   有差异
@@ -474,13 +479,13 @@ function onDetailLeave(el: Element, done: () => void) {
       </div>
 
       <!-- AI Per-Field Audit Checks -->
-      <div v-if="track.aiAudit && track.aiAudit.checks.length > 0" class="space-y-2">
+      <div v-if="track.aiAudit && auditChecks.length > 0" class="space-y-2">
         <p class="text-xs font-medium text-slate-600 dark:text-slate-300">
           AI 总结：{{ track.aiAudit.summary }}
         </p>
         <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
           <div
-            v-for="chk in track.aiAudit.checks"
+            v-for="chk in auditChecks"
             :key="chk.field"
             :class="[
               'flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs',

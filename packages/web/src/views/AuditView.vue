@@ -7,7 +7,11 @@ import {
   Search,
   Loader2,
   FolderTree,
-  List,
+  Folder,
+  FolderOpen,
+  ChevronsUpDown,
+  CheckSquare,
+  Square,
   Cpu,
   ChevronRight,
 } from 'lucide-vue-next';
@@ -16,7 +20,6 @@ import { api } from '../api/client';
 import { useLibraryStore } from '../stores/library';
 import { useSettingsStore } from '../stores/settings';
 import PopConfirm from '../components/ui/PopConfirm.vue';
-import CustomCheckbox from '../components/ui/CustomCheckbox.vue';
 import AuditTrackRow from '../components/AuditTrackRow.vue';
 import TrackDetailPanel from '../components/TrackDetailPanel.vue';
 
@@ -29,15 +32,40 @@ const settingsStore = useSettingsStore();
 
 type AuditFilter = 'all' | 'unaudited' | 'high' | 'warn' | 'low';
 
+const ROOT_FOLDER_KEY = '__root__';
+const ALL_FOLDERS_KEY = '__all__';
+
+interface AuditFolderNode {
+  key: string;
+  name: string;
+  children: AuditFolderNode[];
+  totalCount: number;
+  auditedCount: number;
+  accuracySum: number;
+  warnCount: number;
+  lowCount: number;
+  staleCount: number;
+}
+
+interface FlatAuditFolderRow {
+  node: AuditFolderNode;
+  depth: number;
+  hasChildren: boolean;
+  expanded: boolean;
+}
+
 const items = ref<AuditTrackItem[]>([]);
 const loading = ref(false);
 const searchQuery = ref('');
 const activeFilter = ref<AuditFilter>('all');
-const viewMode = ref<'folder' | 'flat'>('folder');
 const checkedIds = ref<Set<string>>(new Set());
 const singleAuditingIds = ref<Set<string>>(new Set());
 const selectedTrackId = ref<string | null>(null);
-const expandedDirs = ref<Set<string>>(new Set());
+
+const selectedFolderKey = ref<string>(ALL_FOLDERS_KEY);
+const folderSearch = ref('');
+const expandedFolderKeys = ref<Set<string>>(new Set());
+const hasInitializedExpand = ref(false);
 
 const selectedTrack = computed(
   () => items.value.find((t) => t.id === selectedTrackId.value) || null
@@ -141,63 +169,242 @@ const filteredItems = computed(() => {
   });
 });
 
-interface FolderGroup {
-  dir: string;
-  tracks: AuditTrackItem[];
-  auditedCount: number;
-  issueCount: number;
-  avgAccuracy: number | null;
+function extractFolderPath(relativePath: string): string {
+  const normalized = (relativePath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const lastSlash = normalized.lastIndexOf('/');
+  if (lastSlash <= 0) return ROOT_FOLDER_KEY;
+  return normalized.slice(0, lastSlash);
 }
 
-const folderGroups = computed<FolderGroup[]>(() => {
-  const map = new Map<string, AuditTrackItem[]>();
-  for (const t of filteredItems.value) {
-    const normalized = t.relativePath.replace(/\\/g, '/');
-    const idx = normalized.lastIndexOf('/');
-    const dir = idx > 0 ? normalized.slice(0, idx) : '根目录';
-    const list = map.get(dir) || [];
-    list.push(t);
-    map.set(dir, list);
+const folderTree = computed<{ roots: AuditFolderNode[]; totalFolders: number }>(() => {
+  const nodeMap = new Map<string, AuditFolderNode>();
+
+  function ensureNode(key: string, name: string): AuditFolderNode {
+    let node = nodeMap.get(key);
+    if (!node) {
+      node = {
+        key,
+        name,
+        children: [],
+        totalCount: 0,
+        auditedCount: 0,
+        accuracySum: 0,
+        warnCount: 0,
+        lowCount: 0,
+        staleCount: 0,
+      };
+      nodeMap.set(key, node);
+    }
+    return node;
   }
-  return Array.from(map.entries()).map(([dir, tracks]) => {
-    const audited = tracks.filter((t) => t.aiAudit && !t.isAuditStale);
-    const issueCount = audited.filter((t) => (t.aiAudit?.accuracy || 0) < 90).length;
-    const avgAccuracy =
-      audited.length > 0
-        ? Math.round(
-            audited.reduce((sum, t) => sum + (t.aiAudit?.accuracy || 0), 0) / audited.length
-          )
-        : null;
-    return {
-      dir,
-      tracks,
-      auditedCount: audited.length,
-      issueCount,
-      avgAccuracy,
-    };
+
+  function addTrackStats(node: AuditFolderNode, track: AuditTrackItem) {
+    node.totalCount += 1;
+    if (track.aiAudit && !track.isAuditStale) {
+      node.auditedCount += 1;
+      node.accuracySum += track.aiAudit.accuracy;
+      if (track.aiAudit.accuracy < 70) node.lowCount += 1;
+      else if (track.aiAudit.accuracy < 90) node.warnCount += 1;
+    } else if (track.isAuditStale) {
+      node.staleCount += 1;
+    }
+  }
+
+  const topLevelKeys = new Set<string>();
+
+  for (const track of filteredItems.value) {
+    const folderPath = extractFolderPath(track.relativePath);
+    if (folderPath === ROOT_FOLDER_KEY) {
+      const rootNode = ensureNode(ROOT_FOLDER_KEY, '根目录');
+      addTrackStats(rootNode, track);
+      topLevelKeys.add(ROOT_FOLDER_KEY);
+      continue;
+    }
+
+    const segments = folderPath.split('/').filter(Boolean);
+    let currentKey = '';
+    let parentNode: AuditFolderNode | null = null;
+
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      currentKey = currentKey ? `${currentKey}/${seg}` : seg;
+      const node = ensureNode(currentKey, seg);
+      addTrackStats(node, track);
+
+      if (parentNode) {
+        if (!parentNode.children.some((c) => c.key === node.key)) {
+          parentNode.children.push(node);
+        }
+      } else {
+        topLevelKeys.add(node.key);
+      }
+      parentNode = node;
+    }
+  }
+
+  function sortNodes(nodes: AuditFolderNode[]) {
+    nodes.sort((a, b) => {
+      if (a.key === ROOT_FOLDER_KEY) return -1;
+      if (b.key === ROOT_FOLDER_KEY) return 1;
+      return a.name.localeCompare(b.name, 'zh-CN', { numeric: true });
+    });
+    for (const n of nodes) {
+      if (n.children.length > 0) sortNodes(n.children);
+    }
+  }
+
+  const roots = [...topLevelKeys].map((k) => nodeMap.get(k)!).filter(Boolean);
+  sortNodes(roots);
+
+  return {
+    roots,
+    totalFolders: nodeMap.size,
+  };
+});
+
+function findNodeByKey(nodes: AuditFolderNode[], key: string): AuditFolderNode | null {
+  for (const n of nodes) {
+    if (n.key === key) return n;
+    const found = findNodeByKey(n.children, key);
+    if (found) return found;
+  }
+  return null;
+}
+
+watch(
+  () => folderTree.value.roots,
+  (roots) => {
+    if (!hasInitializedExpand.value && roots.length > 0) {
+      const next = new Set<string>();
+      for (const r of roots) {
+        if (r.children.length > 0) next.add(r.key);
+      }
+      expandedFolderKeys.value = next;
+      hasInitializedExpand.value = true;
+    }
+
+    if (selectedFolderKey.value !== ALL_FOLDERS_KEY) {
+      const exists = findNodeByKey(roots, selectedFolderKey.value);
+      if (!exists) {
+        selectedFolderKey.value = ALL_FOLDERS_KEY;
+      }
+    }
+  },
+  { immediate: true }
+);
+
+const hasAnyParentFolder = computed(() =>
+  folderTree.value.roots.some((r) => r.children.length > 0)
+);
+
+const allFoldersExpanded = computed(() => {
+  const parentKeys: string[] = [];
+  function collect(nodes: AuditFolderNode[]) {
+    for (const n of nodes) {
+      if (n.children.length > 0) {
+        parentKeys.push(n.key);
+        collect(n.children);
+      }
+    }
+  }
+  collect(folderTree.value.roots);
+  return parentKeys.length > 0 && parentKeys.every((k) => expandedFolderKeys.value.has(k));
+});
+
+function toggleExpandAllFolders() {
+  if (allFoldersExpanded.value) {
+    expandedFolderKeys.value = new Set();
+    return;
+  }
+  const next = new Set<string>();
+  function collect(nodes: AuditFolderNode[]) {
+    for (const n of nodes) {
+      if (n.children.length > 0) {
+        next.add(n.key);
+        collect(n.children);
+      }
+    }
+  }
+  collect(folderTree.value.roots);
+  expandedFolderKeys.value = next;
+}
+
+function toggleFolderExpand(key: string) {
+  const next = new Set(expandedFolderKeys.value);
+  if (next.has(key)) next.delete(key);
+  else next.add(key);
+  expandedFolderKeys.value = next;
+}
+
+const visibleFolderRows = computed<FlatAuditFolderRow[]>(() => {
+  const q = folderSearch.value.trim().toLowerCase();
+  const rows: FlatAuditFolderRow[] = [];
+
+  if (q) {
+    function searchWalk(nodes: AuditFolderNode[]) {
+      for (const n of nodes) {
+        const hay = `${n.name} ${n.key === ROOT_FOLDER_KEY ? '' : n.key}`.toLowerCase();
+        if (hay.includes(q)) {
+          rows.push({
+            node: n,
+            depth: 0,
+            hasChildren: false,
+            expanded: false,
+          });
+        }
+        if (n.children.length > 0) searchWalk(n.children);
+      }
+    }
+    searchWalk(folderTree.value.roots);
+    return rows;
+  }
+
+  function walk(nodes: AuditFolderNode[], depth: number) {
+    for (const n of nodes) {
+      const hasChildren = n.children.length > 0;
+      const expanded = hasChildren && expandedFolderKeys.value.has(n.key);
+      rows.push({ node: n, depth, hasChildren, expanded });
+      if (expanded) walk(n.children, depth + 1);
+    }
+  }
+
+  walk(folderTree.value.roots, 0);
+  return rows;
+});
+
+const visibleFolderTracks = computed<AuditTrackItem[]>(() => {
+  const key = selectedFolderKey.value;
+  if (key === ALL_FOLDERS_KEY) return filteredItems.value;
+  return filteredItems.value.filter((track) => {
+    const folderPath = extractFolderPath(track.relativePath);
+    if (key === ROOT_FOLDER_KEY) return folderPath === ROOT_FOLDER_KEY;
+    return folderPath === key || folderPath.startsWith(`${key}/`);
   });
 });
 
-function toggleDirExpanded(dir: string) {
-  const next = new Set(expandedDirs.value);
-  if (next.has(dir)) next.delete(dir);
-  else next.add(dir);
-  expandedDirs.value = next;
-}
+const selectedFolderBreadcrumbs = computed<string[]>(() => {
+  if (selectedFolderKey.value === ALL_FOLDERS_KEY) return ['全部文件夹'];
+  if (selectedFolderKey.value === ROOT_FOLDER_KEY) return ['根目录'];
+  return selectedFolderKey.value.split('/');
+});
 
-const allDirsExpanded = computed(
-  () =>
-    folderGroups.value.length > 0 &&
-    folderGroups.value.every((g) => expandedDirs.value.has(g.dir))
-);
-
-function toggleExpandAllDirs() {
-  if (allDirsExpanded.value) {
-    expandedDirs.value = new Set();
-  } else {
-    expandedDirs.value = new Set(folderGroups.value.map((g) => g.dir));
-  }
-}
+const activeFolderSummary = computed(() => {
+  const tracks = visibleFolderTracks.value;
+  const audited = tracks.filter((t) => t.aiAudit && !t.isAuditStale);
+  const issueCount = audited.filter((t) => (t.aiAudit?.accuracy || 0) < 90).length;
+  const avgAccuracy =
+    audited.length > 0
+      ? Math.round(
+          audited.reduce((sum, t) => sum + (t.aiAudit?.accuracy || 0), 0) / audited.length
+        )
+      : null;
+  return {
+    total: tracks.length,
+    auditedCount: audited.length,
+    issueCount,
+    avgAccuracy,
+  };
+});
 
 function toggleChecked(id: string) {
   const next = new Set(checkedIds.value);
@@ -206,16 +413,18 @@ function toggleChecked(id: string) {
   checkedIds.value = next;
 }
 
-function isFolderAllChecked(tracks: AuditTrackItem[]): boolean {
-  return tracks.length > 0 && tracks.every((t) => checkedIds.value.has(t.id));
-}
+const allInFolderChecked = computed(
+  () =>
+    visibleFolderTracks.value.length > 0 &&
+    visibleFolderTracks.value.every((t) => checkedIds.value.has(t.id))
+);
 
-function toggleFolderChecked(tracks: AuditTrackItem[]) {
+function toggleCheckFolderTracks() {
   const next = new Set(checkedIds.value);
-  if (isFolderAllChecked(tracks)) {
-    for (const t of tracks) next.delete(t.id);
+  if (allInFolderChecked.value) {
+    for (const t of visibleFolderTracks.value) next.delete(t.id);
   } else {
-    for (const t of tracks) next.add(t.id);
+    for (const t of visibleFolderTracks.value) next.add(t.id);
   }
   checkedIds.value = next;
 }
@@ -342,7 +551,7 @@ async function runBatchAudit(trackIds: string[]) {
       </button>
     </div>
 
-    <!-- Filter & Search Bar -->
+    <!-- Compact Filter & Search Bar -->
     <div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
       <div class="flex flex-wrap items-center gap-1.5">
         <button
@@ -356,7 +565,7 @@ async function runBatchAudit(trackIds: string[]) {
           :key="tab.id"
           type="button"
           :class="[
-            'cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',
+            'interactive-press cursor-pointer rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',
             activeFilter === tab.id
               ? 'border-[#DB2777] bg-pink-50 text-[#BE185D] dark:border-[#EC4899] dark:bg-[#EC4899]/15 dark:text-pink-200'
               : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-white/[0.08] dark:bg-[#192134] dark:text-slate-300 dark:hover:bg-white/[0.06]',
@@ -367,180 +576,324 @@ async function runBatchAudit(trackIds: string[]) {
         </button>
       </div>
 
-      <div class="flex items-center gap-2">
-        <button
-          v-if="viewMode === 'folder' && folderGroups.length > 0"
-          type="button"
-          class="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 dark:border-white/[0.1] dark:bg-[#192134] dark:text-slate-300 dark:hover:bg-white/[0.06]"
-          @click="toggleExpandAllDirs"
-        >
-          {{ allDirsExpanded ? '全部收起' : '全部展开' }}
-        </button>
-
-        <div class="relative">
-          <Search
-            class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-          />
-          <input
-            v-model="searchQuery"
-            type="text"
-            placeholder="搜索文件名、歌名、歌手或专辑..."
-            class="h-8 w-56 rounded-lg border border-slate-200 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#DB2777] focus:outline-none dark:border-white/[0.1] dark:bg-[#192134] dark:text-white dark:focus:border-[#EC4899]"
-          />
-        </div>
-
-        <div
-          class="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-white/[0.1] dark:bg-[#192134]"
-        >
-          <button
-            type="button"
-            title="按文件夹分组"
-            :class="[
-              'flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors',
-              viewMode === 'folder'
-                ? 'bg-[#DB2777] text-white dark:bg-[#EC4899] dark:text-black'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white',
-            ]"
-            @click="viewMode = 'folder'"
-          >
-            <FolderTree class="h-3.5 w-3.5" />
-            <span>文件夹</span>
-          </button>
-          <button
-            type="button"
-            title="平铺列表"
-            :class="[
-              'flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors',
-              viewMode === 'flat'
-                ? 'bg-[#DB2777] text-white dark:bg-[#EC4899] dark:text-black'
-                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white',
-            ]"
-            @click="viewMode = 'flat'"
-          >
-            <List class="h-3.5 w-3.5" />
-            <span>平铺</span>
-          </button>
-        </div>
+      <div class="relative">
+        <Search
+          class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+        />
+        <input
+          v-model="searchQuery"
+          type="text"
+          placeholder="搜索文件名、歌名、歌手或专辑..."
+          class="h-8 w-56 rounded-lg border border-slate-200 bg-white pr-3 pl-8 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#DB2777] focus:outline-none dark:border-white/[0.1] dark:bg-[#192134] dark:text-white dark:focus:border-[#EC4899]"
+        />
       </div>
     </div>
 
-    <!-- Main Split Layout: Scrollable List + Inline Right Detail Panel -->
+    <!-- Main Split Layout: Folder Tree + Track List + Inline Right Detail Panel -->
     <div
       :class="[
-        'relative grid min-h-0 flex-1 gap-5',
+        'relative grid min-h-0 flex-1 gap-4',
         selectedTrack ? 'xl:grid-cols-[minmax(0,1fr)_400px]' : 'grid-cols-1',
       ]"
     >
-      <div class="min-h-0 min-w-0 flex-1 overflow-y-auto pr-1">
-      <div
-        v-if="loading && items.length === 0"
-        class="flex h-48 items-center justify-center text-xs text-slate-500 dark:text-slate-400"
-      >
-        <Loader2 class="mr-2 h-4 w-4 animate-spin" />
-        正在加载曲库信息...
-      </div>
-
-      <div
-        v-else-if="filteredItems.length === 0"
-        class="flex h-52 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-white/70 text-center dark:border-white/[0.08] dark:bg-[#192134]/60"
-      >
-        <ScanSearch class="mb-2 h-8 w-8 text-slate-400 dark:text-slate-500" />
-        <p class="text-sm font-medium text-slate-700 dark:text-slate-300">
-          当前筛选下暂无曲目
-        </p>
-        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          请先在「音乐曲库」扫描并刮削音乐，再回到此处按需核对
-        </p>
-      </div>
-
-      <!-- Folder Grouped View (collapsed by default) -->
-      <div v-else-if="viewMode === 'folder'" class="space-y-3 pb-4">
+      <div class="flex min-h-0 min-w-0 flex-col">
         <div
-          v-for="group in folderGroups"
-          :key="group.dir"
-          class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+          v-if="loading && items.length === 0"
+          class="flex flex-1 items-center justify-center rounded-xl border border-slate-200 bg-white py-16 text-xs text-slate-500 dark:border-white/[0.08] dark:bg-[#192134] dark:text-slate-400"
         >
-          <!-- Folder Header (click to expand/collapse) -->
-          <div
-            class="relative z-10 flex cursor-pointer flex-wrap items-center justify-between gap-2 bg-slate-50 px-4 py-2.5 transition-colors hover:bg-slate-100 dark:bg-[#131B2E] dark:hover:bg-[#1E2940]"
-            @click="toggleDirExpanded(group.dir)"
+          <Loader2 class="mr-2 h-4 w-4 animate-spin text-[#DB2777] dark:text-[#EC4899]" />
+          正在加载曲库信息...
+        </div>
+
+        <div
+          v-else-if="filteredItems.length === 0"
+          class="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-white/70 px-6 py-16 text-center dark:border-white/[0.08] dark:bg-[#192134]/60"
+        >
+          <ScanSearch class="mb-2 h-8 w-8 text-slate-400 dark:text-slate-500" />
+          <p class="text-sm font-medium text-slate-700 dark:text-slate-300">
+            当前筛选下暂无曲目
+          </p>
+          <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            请先在「音乐曲库」扫描并刮削音乐，再回到此处按需核对
+          </p>
+        </div>
+
+        <!-- Left Folder Tree + Right Folder Tracks -->
+        <div
+          v-else
+          :class="[
+            'grid min-h-0 flex-1 grid-cols-1 gap-4',
+            selectedTrack
+              ? 'lg:grid-cols-[220px_minmax(0,1fr)]'
+              : 'lg:grid-cols-[250px_minmax(0,1fr)]',
+          ]"
+        >
+          <!-- Left Folder Tree Sidebar -->
+          <aside
+            class="flex max-h-64 min-h-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none lg:max-h-none"
           >
-            <div class="flex min-w-0 items-center gap-2.5">
-              <div @click.stop>
-                <CustomCheckbox
-                  :model-value="isFolderAllChecked(group.tracks)"
-                  :aria-label="`勾选目录 ${group.dir}`"
-                  @update:model-value="toggleFolderChecked(group.tracks)"
+            <!-- Tree Header -->
+            <div
+              class="flex shrink-0 items-center justify-between border-b border-slate-200 px-3.5 py-2.5 dark:border-white/[0.08]"
+            >
+              <div class="flex items-center gap-2">
+                <FolderTree class="h-4 w-4 text-[#DB2777] dark:text-[#EC4899]" />
+                <span class="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  文件夹目录
+                </span>
+                <span
+                  class="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-slate-500 dark:bg-white/[0.08] dark:text-slate-400"
+                >
+                  {{ folderTree.totalFolders }}
+                </span>
+              </div>
+
+              <button
+                v-if="hasAnyParentFolder"
+                type="button"
+                :title="allFoldersExpanded ? '全部收起' : '全部展开'"
+                class="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-white/[0.06] dark:hover:text-slate-200"
+                @click="toggleExpandAllFolders"
+              >
+                <ChevronsUpDown class="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <!-- Quick Folder Filter -->
+            <div
+              v-if="folderTree.totalFolders > 6"
+              class="shrink-0 border-b border-slate-200/80 px-2.5 py-2 dark:border-white/[0.06]"
+            >
+              <div class="relative">
+                <Search
+                  class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                />
+                <input
+                  v-model="folderSearch"
+                  type="search"
+                  placeholder="筛选文件夹..."
+                  class="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pr-2.5 pl-8 text-xs text-slate-900 placeholder:text-slate-400 dark:border-white/[0.08] dark:bg-[#0F172A] dark:text-white dark:placeholder:text-slate-500"
                 />
               </div>
-              <ChevronRight
-                :class="[
-                  'h-4 w-4 shrink-0 text-slate-400 transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]',
-                  expandedDirs.has(group.dir) ? 'rotate-90 text-[#DB2777] dark:text-[#EC4899]' : '',
-                ]"
-              />
-              <span class="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
-                {{ group.dir }}
-              </span>
-              <span class="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">
-                {{ group.tracks.length }} 首
-              </span>
-              <span
-                v-if="group.auditedCount > 0 && group.auditedCount < group.tracks.length"
-                class="shrink-0 rounded-full bg-slate-200/80 px-2 py-0.5 text-[11px] text-slate-600 dark:bg-white/[0.08] dark:text-slate-300"
-              >
-                已核对 {{ group.auditedCount }}/{{ group.tracks.length }}
-              </span>
-              <span
-                v-if="group.avgAccuracy !== null"
-                :class="[
-                  'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums',
-                  group.avgAccuracy >= 90
-                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                    : group.avgAccuracy >= 70
-                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
-                      : 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300',
-                ]"
-              >
-                均分 {{ group.avgAccuracy }}%
-              </span>
-              <span
-                v-if="group.issueCount > 0"
-                class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
-              >
-                {{ group.issueCount }} 首存疑
-              </span>
             </div>
 
-            <div @click.stop>
-              <PopConfirm
-                title="确认对当前文件夹执行 AI 核对？"
-                :description="`将对该目录下的 ${group.tracks.length} 首曲目逐首调用 AI 核对文件名、全标签、封面与歌词。`"
-                confirm-text="核对此目录"
-                variant="primary"
-                placement="bottom-end"
-                :disabled="!aiConfigured"
-                @confirm="runBatchAudit(group.tracks.map((t) => t.id))"
+            <!-- Scrollable Folder List -->
+            <div class="flex-1 space-y-0.5 overflow-y-auto p-2">
+              <button
+                type="button"
+                :class="[
+                  'flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                  selectedFolderKey === ALL_FOLDERS_KEY
+                    ? 'bg-[#EC4899]/10 text-[#BE185D] ring-1 ring-inset ring-[#EC4899]/25 dark:bg-[#EC4899]/15 dark:text-[#F472B6] dark:ring-[#EC4899]/30'
+                    : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.05]',
+                ]"
+                @click="selectedFolderKey = ALL_FOLDERS_KEY"
               >
-                <button
-                  type="button"
-                  :disabled="!aiConfigured"
-                  class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-pink-200 bg-pink-50 px-2.5 py-1 text-[11px] font-medium text-[#BE185D] transition-colors hover:bg-pink-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#EC4899]/30 dark:bg-[#EC4899]/15 dark:text-pink-200 dark:hover:bg-[#EC4899]/25"
+                <span class="flex min-w-0 items-center gap-2">
+                  <FolderOpen
+                    :class="[
+                      'h-4 w-4 shrink-0',
+                      selectedFolderKey === ALL_FOLDERS_KEY
+                        ? 'text-[#DB2777] dark:text-[#EC4899]'
+                        : 'text-slate-400 dark:text-slate-500',
+                    ]"
+                  />
+                  <span class="truncate">全部文件夹</span>
+                </span>
+                <span
+                  class="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-600 dark:bg-white/[0.08] dark:text-slate-300"
                 >
-                  <Sparkles class="h-3 w-3" />
-                  核对此文件夹 ({{ group.tracks.length }})
-                </button>
-              </PopConfirm>
-            </div>
-          </div>
+                  {{ filteredItems.length }}
+                </span>
+              </button>
 
-          <Transition name="folder-reveal">
+              <div
+                v-for="row in visibleFolderRows"
+                :key="row.node.key"
+                :style="{ paddingLeft: `${row.depth * 14}px` }"
+              >
+                <div
+                  :class="[
+                    'group flex items-center gap-1 rounded-lg px-1.5 py-1.5 text-xs transition-colors',
+                    selectedFolderKey === row.node.key
+                      ? 'bg-[#EC4899]/10 text-[#BE185D] ring-1 ring-inset ring-[#EC4899]/25 dark:bg-[#EC4899]/15 dark:text-[#F472B6] dark:ring-[#EC4899]/30'
+                      : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/[0.05]',
+                  ]"
+                >
+                  <button
+                    v-if="row.hasChildren"
+                    type="button"
+                    :aria-label="row.expanded ? '收起子文件夹' : '展开子文件夹'"
+                    class="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    @click.stop="toggleFolderExpand(row.node.key)"
+                  >
+                    <ChevronRight
+                      :class="[
+                        'h-3.5 w-3.5 transition-transform duration-200',
+                        row.expanded ? 'rotate-90' : 'rotate-0',
+                      ]"
+                    />
+                  </button>
+                  <span v-else-if="hasAnyParentFolder" class="h-5 w-5 shrink-0" />
+
+                  <button
+                    type="button"
+                    :title="row.node.key === ROOT_FOLDER_KEY ? '源目录根路径' : row.node.key"
+                    class="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left"
+                    @click="selectedFolderKey = row.node.key"
+                  >
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <FolderOpen
+                        v-if="selectedFolderKey === row.node.key || row.expanded"
+                        :class="[
+                          'h-3.5 w-3.5 shrink-0',
+                          selectedFolderKey === row.node.key
+                            ? 'text-[#DB2777] dark:text-[#EC4899]'
+                            : 'text-amber-500/90 dark:text-amber-400/90',
+                        ]"
+                      />
+                      <Folder
+                        v-else
+                        class="h-3.5 w-3.5 shrink-0 text-amber-500/80 dark:text-amber-400/80"
+                      />
+                      <span class="truncate font-medium">{{ row.node.name }}</span>
+                    </span>
+
+                    <span class="flex shrink-0 items-center gap-1.5">
+                      <span
+                        v-if="row.node.lowCount > 0"
+                        :title="`${row.node.lowCount} 首准确率 <70%`"
+                        class="h-1.5 w-1.5 rounded-full bg-red-500"
+                      />
+                      <span
+                        v-else-if="row.node.warnCount > 0 || row.node.staleCount > 0"
+                        :title="`${row.node.warnCount + row.node.staleCount} 首待复核或存在疑点`"
+                        class="h-1.5 w-1.5 rounded-full bg-amber-500"
+                      />
+                      <span
+                        v-else-if="row.node.auditedCount === row.node.totalCount && row.node.totalCount > 0"
+                        title="全部高准确率通过"
+                        class="h-1.5 w-1.5 rounded-full bg-emerald-500"
+                      />
+                      <span
+                        class="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] tabular-nums text-slate-500 dark:bg-white/[0.08] dark:text-slate-400"
+                      >
+                        {{ row.node.totalCount }}
+                      </span>
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <p
+                v-if="visibleFolderRows.length === 0 && folderSearch.trim()"
+                class="px-3 py-6 text-center text-xs text-slate-400 dark:text-slate-500"
+              >
+                未找到匹配的文件夹
+              </p>
+            </div>
+          </aside>
+
+          <!-- Right Selected Folder Header + AuditTrackRows -->
+          <div class="flex min-h-0 min-w-0 flex-col gap-3">
+            <!-- Current Folder Summary Bar -->
             <div
-              v-if="expandedDirs.has(group.dir)"
-              class="divide-y divide-slate-100 border-t border-slate-200 dark:divide-white/[0.06] dark:border-white/[0.08]"
+              class="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 shadow-xs dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
+            >
+              <div class="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+                <FolderOpen class="h-4 w-4 shrink-0 text-[#DB2777] dark:text-[#EC4899]" />
+                <template v-for="(seg, idx) in selectedFolderBreadcrumbs" :key="idx">
+                  <ChevronRight
+                    v-if="idx > 0"
+                    class="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500"
+                  />
+                  <span
+                    :class="
+                      idx === selectedFolderBreadcrumbs.length - 1
+                        ? 'font-semibold text-slate-900 dark:text-white'
+                        : 'text-slate-500 dark:text-slate-400'
+                    "
+                  >
+                    {{ seg }}
+                  </span>
+                </template>
+                <span class="ml-1 text-slate-400 dark:text-slate-500">
+                  · 共 {{ activeFolderSummary.total }} 首
+                </span>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  v-if="
+                    activeFolderSummary.auditedCount > 0 &&
+                    activeFolderSummary.auditedCount < activeFolderSummary.total
+                  "
+                  class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 dark:bg-white/[0.08] dark:text-slate-300"
+                >
+                  已核对 {{ activeFolderSummary.auditedCount }}/{{ activeFolderSummary.total }}
+                </span>
+                <span
+                  v-if="activeFolderSummary.avgAccuracy !== null"
+                  :class="[
+                    'rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums',
+                    activeFolderSummary.avgAccuracy >= 90
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : activeFolderSummary.avgAccuracy >= 70
+                        ? 'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300'
+                        : 'bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300',
+                  ]"
+                >
+                  均分 {{ activeFolderSummary.avgAccuracy }}%
+                </span>
+                <span
+                  v-if="activeFolderSummary.issueCount > 0"
+                  class="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                >
+                  {{ activeFolderSummary.issueCount }} 首存疑
+                </span>
+
+                <button
+                  v-if="visibleFolderTracks.length > 0"
+                  type="button"
+                  class="interactive-press inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/[0.1] dark:bg-[#0F172A] dark:text-slate-200 dark:hover:bg-white/[0.06]"
+                  @click="toggleCheckFolderTracks"
+                >
+                  <CheckSquare
+                    v-if="allInFolderChecked"
+                    class="h-3.5 w-3.5 text-[#DB2777] dark:text-[#EC4899]"
+                  />
+                  <Square v-else class="h-3.5 w-3.5 text-slate-400" />
+                  <span>{{ allInFolderChecked ? '取消勾选' : '勾选本目录' }}</span>
+                </button>
+
+                <PopConfirm
+                  v-if="selectedFolderKey !== ALL_FOLDERS_KEY && visibleFolderTracks.length > 0"
+                  title="确认对当前目录执行 AI 核对？"
+                  :description="`将对当前目录下的 ${visibleFolderTracks.length} 首曲目逐首调用 AI 核对文件名、全标签、封面与歌词。`"
+                  confirm-text="核对此目录"
+                  variant="primary"
+                  placement="bottom-end"
+                  :disabled="!aiConfigured"
+                  @confirm="runBatchAudit(visibleFolderTracks.map((t) => t.id))"
+                >
+                  <button
+                    type="button"
+                    :disabled="!aiConfigured"
+                    class="interactive-press inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-pink-200 bg-pink-50 px-2.5 text-xs font-medium text-[#BE185D] transition-colors hover:bg-pink-100 disabled:cursor-not-allowed disabled:opacity-40 dark:border-[#EC4899]/30 dark:bg-[#EC4899]/15 dark:text-pink-200 dark:hover:bg-[#EC4899]/25"
+                  >
+                    <Sparkles class="h-3 w-3" />
+                    <span>核对此目录 ({{ visibleFolderTracks.length }})</span>
+                  </button>
+                </PopConfirm>
+              </div>
+            </div>
+
+            <!-- Scrollable Tracks List -->
+            <div
+              class="min-h-0 flex-1 divide-y divide-slate-100 overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xs dark:divide-white/[0.06] dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
             >
               <AuditTrackRow
-                v-for="track in group.tracks"
+                v-for="track in visibleFolderTracks"
                 :key="track.id"
                 :track="track"
                 :checked="checkedIds.has(track.id)"
@@ -551,27 +904,8 @@ async function runBatchAudit(trackIds: string[]) {
                 @open-in-library="selectedTrackId = track.id"
               />
             </div>
-          </Transition>
+          </div>
         </div>
-      </div>
-
-      <!-- Flat List View -->
-      <div
-        v-else
-        class="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:divide-white/[0.06] dark:border-white/[0.08] dark:bg-[#192134] dark:shadow-none"
-      >
-        <AuditTrackRow
-          v-for="track in filteredItems"
-          :key="track.id"
-          :track="track"
-          :checked="checkedIds.has(track.id)"
-          :checking="isTrackChecking(track.id)"
-          :ai-configured="aiConfigured"
-          @toggle-check="toggleChecked(track.id)"
-          @run-audit="runSingleAudit(track)"
-          @open-in-library="selectedTrackId = track.id"
-        />
-      </div>
       </div>
 
       <Transition name="drawer-right">
