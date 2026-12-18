@@ -36,8 +36,10 @@ ENV PORT=3840 \
     SONICTAG_DB_PATH=/data/sonictag.db
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
+  && apt-get install -y --no-install-recommends ca-certificates curl \
   && rm -rf /var/lib/apt/lists/*
+
+COPY --from=mwader/static-ffmpeg:7.1 /ffmpeg /usr/local/bin/ffmpeg
 
 WORKDIR /app
 
