@@ -1,6 +1,6 @@
 {
   "name": "sonictag",
-  "version": "1.3.1",
+  "version": "2.0.0",
   "private": true,
   "description": "Music metadata scraper & library organizer web service",
   "scripts": {
