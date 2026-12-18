@@ -25,14 +25,14 @@
 
 - **Monorepo**: `pnpm` Workspace
 - **Shared** (`@sonictag/shared`): TypeScript 共享类型、路径模板渲染器、刮削源注册表
-- **Server** (`@sonictag/server`): Node.js 22+、`Fastify`、`node:sqlite`、`music-metadata`、`node-id3`、`opencc-js`
+- **Server** (`packages/server`): Rust、`Axum`、`Tokio`、`rusqlite`（内嵌 SQLite）、`lofty`（原生音频标签读写）、`zhconv`（纯 Rust 繁简转换）
 - **Web** (`@sonictag/web`): Vue 3、Pinia、Tailwind CSS v4、Lucide Icons、Vite
 
 ## 环境要求
 
-- **Node.js** >= 22.13（使用内置 `node:sqlite`）
-- **pnpm** >= 9
-- **ffmpeg**（可选，仅在使用单文件 CUE 无损分轨整理时需要）
+- **Rust** >= 1.80（后端服务编译与运行）
+- **Node.js** >= 20 & **pnpm** >= 9（前端 Vue 构建）
+- **ffmpeg**（可选，仅在使用单文件 CUE 无损分轨或特殊音频封装回退时需要）
 
 ## Docker 部署（推荐）
 
@@ -113,7 +113,7 @@ pnpm dev:web
 
 ```bash
 pnpm build
-pnpm --filter @sonictag/server start
+pnpm start
 ```
 
 生产模式下，后端服务会自动托管 `packages/web/dist` 静态资源，直接访问 `http://127.0.0.1:3840` 即可。
@@ -132,7 +132,7 @@ pnpm --filter @sonictag/server start
 sonictag/
 ├── packages/
 │   ├── shared/          # 共享类型定义、刮削源配置与路径模板引擎
-│   ├── server/          # Fastify API、SQLite 持久化、扫描/刮削/整理/自动化引擎
+│   ├── server/          # Rust (Axum) API、SQLite 持久化、扫描/刮削/整理/自动化引擎
 │   └── web/             # Vue 3 + Tailwind CSS v4 前端控制台
 ├── package.json
 ├── pnpm-workspace.yaml

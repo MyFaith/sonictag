@@ -1,5 +1,7 @@
 node_modules/
 dist/
+target/
+packages/server/target/
 data/
 *.db
 *.db-wal

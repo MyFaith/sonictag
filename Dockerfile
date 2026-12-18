@@ -1,48 +1,49 @@
 # syntax=docker/dockerfile:1
 
-# ---- Stage 1: Build shared, server, and web ----
-FROM node:22-bookworm-slim AS builder
+# ---- Stage 1: Build shared & Vue web frontend ----
+FROM node:22-alpine AS web-builder
 
 RUN npm install -g pnpm@10
 
 WORKDIR /app
 
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY package.json pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/shared/package.json ./packages/shared/
-COPY packages/server/package.json ./packages/server/
 COPY packages/web/package.json ./packages/web/
 
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --no-frozen-lockfile
 
-COPY packages ./packages
+COPY packages/shared ./packages/shared
+COPY packages/web ./packages/web
 
-RUN pnpm -r build
+RUN pnpm --filter @sonictag/shared build && pnpm --filter @sonictag/web build
 
-# ---- Stage 2: Production runtime image (no source code, FFmpeg pre-installed) ----
-FROM node:22-bookworm-slim AS runner
+# ---- Stage 2: Build Rust backend binary ----
+FROM rust:1-bookworm AS server-builder
 
-ENV NODE_ENV=production \
-    PORT=3840 \
+WORKDIR /app/packages/server
+
+COPY packages/server/Cargo.toml packages/server/Cargo.lock* ./
+COPY packages/server/src ./src
+
+RUN cargo build --release
+
+# ---- Stage 3: Minimal production runtime (no Node.js, FFmpeg pre-installed) ----
+FROM debian:bookworm-slim AS runner
+
+ENV PORT=3840 \
     HOST=0.0.0.0 \
     SONICTAG_DB_PATH=/data/sonictag.db
 
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
-  && rm -rf /var/lib/apt/lists/* \
-  && npm install -g pnpm@10
+  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl \
+  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
-COPY packages/shared/package.json ./packages/shared/
-COPY packages/server/package.json ./packages/server/
-COPY packages/web/package.json ./packages/web/
-
-RUN pnpm install --prod --frozen-lockfile --filter @sonictag/server...
-
-COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
-COPY --from=builder /app/packages/server/dist ./packages/server/dist
-COPY --from=builder /app/packages/web/dist ./packages/web/dist
+COPY package.json ./package.json
+COPY --from=server-builder /app/packages/server/target/release/sonictag-server /usr/local/bin/sonictag-server
+COPY --from=web-builder /app/packages/web/dist ./packages/web/dist
 
 RUN mkdir -p /data /music/source /music/target
 
@@ -50,6 +51,6 @@ VOLUME ["/data"]
 EXPOSE 3840
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3840) + '/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+  CMD curl -fsS "http://127.0.0.1:${PORT:-3840}/api/health" > /dev/null || exit 1
 
-CMD ["node", "packages/server/dist/index.js"]
+CMD ["sonictag-server"]

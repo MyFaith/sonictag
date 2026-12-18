@@ -4,15 +4,19 @@
   "private": true,
   "description": "Music metadata scraper & library organizer web service",
   "scripts": {
-    "dev": "pnpm --parallel --filter @sonictag/server --filter @sonictag/web dev",
-    "dev:server": "pnpm --filter @sonictag/server dev",
+    "dev": "concurrently -k -n server,web -c cyan,magenta \"pnpm run dev:server\" \"pnpm run dev:web\"",
+    "dev:server": "cargo run --manifest-path packages/server/Cargo.toml",
     "dev:web": "pnpm --filter @sonictag/web dev",
-    "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test",
+    "build": "pnpm run build:web && pnpm run build:server",
+    "build:web": "pnpm --filter @sonictag/shared build && pnpm --filter @sonictag/web build",
+    "build:server": "cargo build --release --manifest-path packages/server/Cargo.toml",
+    "start": "./packages/server/target/release/sonictag-server",
+    "typecheck": "pnpm --filter @sonictag/shared build && pnpm -r typecheck && cargo check --manifest-path packages/server/Cargo.toml",
+    "test": "cargo test --manifest-path packages/server/Cargo.toml && pnpm --filter @sonictag/web test",
     "release": "node scripts/release.mjs"
   },
   "devDependencies": {
+    "concurrently": "^9.1.2",
     "typescript": "^5.8.2"
   }
 }
