@@ -25,12 +25,12 @@
 
 - **Monorepo**: `pnpm` Workspace
 - **Shared** (`@sonictag/shared`): TypeScript 共享类型、路径模板渲染器、刮削源注册表
-- **Server** (`packages/server`): Rust、`Axum`、`Tokio`、`rusqlite`（内嵌 SQLite）、`lofty`（原生音频标签读写）、`zhconv`（纯 Rust 繁简转换）
+- **Server** (`packages/server`): Go（零 CGO）、`net/http`、`modernc.org/sqlite`（纯 Go 内嵌 SQLite）、`go-flac` / `id3v2` / `dhowden/tag`（原生音频标签读写）、`opencc`（纯 Go 繁简转换）
 - **Web** (`@sonictag/web`): Vue 3、Pinia、Tailwind CSS v4、Lucide Icons、Vite
 
 ## 环境要求
 
-- **Rust** >= 1.80（后端服务编译与运行）
+- **Go** >= 1.25（后端服务编译与运行）
 - **Node.js** >= 20 & **pnpm** >= 9（前端 Vue 构建）
 - **ffmpeg**（可选，仅在使用单文件 CUE 无损分轨或特殊音频封装回退时需要）
 
@@ -132,7 +132,7 @@ pnpm start
 sonictag/
 ├── packages/
 │   ├── shared/          # 共享类型定义、刮削源配置与路径模板引擎
-│   ├── server/          # Rust (Axum) API、SQLite 持久化、扫描/刮削/整理/自动化引擎
+│   ├── server/          # Go API、SQLite 持久化、扫描/刮削/整理/自动化引擎
 │   └── web/             # Vue 3 + Tailwind CSS v4 前端控制台
 ├── package.json
 ├── pnpm-workspace.yaml

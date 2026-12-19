@@ -18,7 +18,6 @@ const pkgPaths = [
   'packages/shared/package.json',
   'packages/web/package.json',
 ].map((p) => path.join(rootDir, p));
-const cargoTomlPath = path.join(rootDir, 'packages/server/Cargo.toml');
 
 const rootPkg = JSON.parse(fs.readFileSync(pkgPaths[0], 'utf8'));
 const currentVersion = rootPkg.version;
@@ -63,11 +62,7 @@ for (const filePath of pkgPaths) {
   fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
 }
 
-const cargoRaw = fs.readFileSync(cargoTomlPath, 'utf8');
-const cargoUpdated = cargoRaw.replace(/^version\s*=\s*"[^"]+"/m, `version = "${nextVersion}"`);
-fs.writeFileSync(cargoTomlPath, cargoUpdated, 'utf8');
-
-run('git', ['add', ...pkgPaths, cargoTomlPath]);
+run('git', ['add', ...pkgPaths]);
 const stagedDiff = execFileSync('git', ['diff', '--cached', '--name-only'], {
   cwd: rootDir,
   encoding: 'utf8',

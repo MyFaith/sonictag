@@ -1,0 +1,45 @@
+package version
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+const FallbackVersion = "2.0.1"
+
+var (
+	once          sync.Once
+	cachedVersion string
+)
+
+func GetCurrentVersion() string {
+	once.Do(func() {
+		if dir, err := os.Getwd(); err == nil {
+			for i := 0; i < 6; i++ {
+				pkgPath := filepath.Join(dir, "package.json")
+				if raw, err := os.ReadFile(pkgPath); err == nil {
+					var val struct {
+						Name    string `json:"name"`
+						Version string `json:"version"`
+					}
+					if json.Unmarshal(raw, &val) == nil && val.Name == "sonictag" {
+						if trimmed := strings.TrimSpace(val.Version); trimmed != "" {
+							cachedVersion = trimmed
+							return
+						}
+					}
+				}
+				parent := filepath.Dir(dir)
+				if parent == dir {
+					break
+				}
+				dir = parent
+			}
+		}
+		cachedVersion = FallbackVersion
+	})
+	return cachedVersion
+}
