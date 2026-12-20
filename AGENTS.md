@@ -2,7 +2,7 @@
 
 ## 版本发布规范
 
-- 本项目通过 **GitHub Release** 触发 GitHub Actions 自动构建并推送多架构 Docker 镜像到 Docker Hub（普通 `git push` 不会触发镜像发布）。
+- 本项目通过 **GitHub Release** 触发 GitHub Actions 自动构建并推送多架构 Docker 镜像到 GitHub Container Registry（`ghcr.io`，普通 `git push` 不会触发镜像发布）。
 - 发布新版本时，必须确保工作区已全部提交，然后使用内置发版命令：
 
 ```bash
@@ -19,7 +19,7 @@ pnpm release major
 pnpm release 1.0.1
 ```
 
-- 该命令会自动同步更新根目录及 `packages/*` 下的 `package.json` 版本号、提交发布 commit、推送 `master` 与 Git Tag，并创建 GitHub Release 触发 Docker Hub 镜像发布。
+- 该命令会自动同步更新根目录及 `packages/*` 下的 `package.json` 版本号、提交发布 commit、推送 `master` 与 Git Tag，并创建 GitHub Release 触发 GitHub Container Registry 镜像发布。
 
 ## UI 文案规范
 

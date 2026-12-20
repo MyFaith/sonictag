@@ -1,6 +1,6 @@
 services:
   sonictag:
-    image: myfaith/sonictag:latest
+    image: ghcr.io/myfaith/sonictag:latest
     container_name: sonictag
     restart: unless-stopped
     ports:

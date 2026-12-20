@@ -38,12 +38,14 @@
 
 镜像已预装 `ffmpeg`，支持 `linux/amd64` 与 `linux/arm64`，开箱即用。首次访问会引导设置登录密码。
 
+镜像托管在 GitHub Container Registry（`ghcr.io`）。仓库为私有时，请先执行 `docker login ghcr.io` 完成登录（用户名填 GitHub 账号，密码填具备 `read:packages` 权限的 Personal Access Token），再拉取镜像。
+
 ### 方式 1：Docker Compose
 
 ```yaml
 services:
   sonictag:
-    image: myfaith/sonictag:latest
+    image: ghcr.io/myfaith/sonictag:latest
     container_name: sonictag
     restart: unless-stopped
     ports:
@@ -75,7 +77,7 @@ docker run -d \
   -e SONICTAG_DB_PATH=/data/sonictag.db \
   -v $(pwd)/data:/data \
   -v /path/to/media:/media \
-  myfaith/sonictag:latest
+  ghcr.io/myfaith/sonictag:latest
 ```
 
 启动后访问 `http://<服务器IP>:3840` 即可。
