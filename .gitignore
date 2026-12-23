@@ -13,3 +13,6 @@ data/
 .DS_Store
 .env
 .env.local
+release/
+packages/server/webdist/*
+!packages/server/webdist/.gitkeep

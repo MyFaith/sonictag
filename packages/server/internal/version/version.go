@@ -8,7 +8,10 @@ import (
 	"sync"
 )
 
-const FallbackVersion = "2.0.1"
+const FallbackVersion = "2.0.3"
+
+// BuildVersion 可在编译时通过 -ldflags "-X .../version.BuildVersion=x.y.z" 注入。
+var BuildVersion string
 
 var (
 	once          sync.Once
@@ -17,6 +20,10 @@ var (
 
 func GetCurrentVersion() string {
 	once.Do(func() {
+		if trimmed := strings.TrimSpace(BuildVersion); trimmed != "" {
+			cachedVersion = strings.TrimPrefix(trimmed, "v")
+			return
+		}
 		if dir, err := os.Getwd(); err == nil {
 			for i := 0; i < 6; i++ {
 				pkgPath := filepath.Join(dir, "package.json")

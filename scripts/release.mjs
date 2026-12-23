@@ -72,6 +72,5 @@ if (stagedDiff) {
 }
 run('git', ['tag', tag]);
 run('git', ['push', 'origin', 'master', '--tags']);
-run('gh', ['release', 'create', tag, '--title', tag, '--generate-notes']);
 
-console.log(`\n✓ 已发布 GitHub Release ${tag}，GitHub Actions 正在自动编译并推送 Docker 镜像！`);
+console.log(`\n✓ 已推送版本标签 ${tag}，GitHub Actions 正在自动编译 Docker 镜像与全平台可执行程序，并发布到 Release！`);

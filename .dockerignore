@@ -5,6 +5,9 @@ node_modules
 **/node_modules
 **/dist
 **/target
+release
+packages/server/webdist/*
+!packages/server/webdist/.gitkeep
 **/*.tsbuildinfo
 data
 **/data

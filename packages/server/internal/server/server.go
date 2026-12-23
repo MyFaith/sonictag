@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -31,6 +33,7 @@ type App struct {
 	Events      *events.EventHub
 	Automation  *automation.Manager
 	DisableAuth bool
+	WebFS       fs.FS
 	Handler     http.Handler
 }
 
@@ -44,6 +47,10 @@ var publicAPIPaths = map[string]struct{}{
 }
 
 func CreateApp(dbPath string, disableAuth bool) (*App, error) {
+	return CreateAppWithWebFS(dbPath, disableAuth, nil)
+}
+
+func CreateAppWithWebFS(dbPath string, disableAuth bool, webFS fs.FS) (*App, error) {
 	database, err := db.Open(dbPath)
 	if err != nil {
 		return nil, err
@@ -51,11 +58,18 @@ func CreateApp(dbPath string, disableAuth bool) (*App, error) {
 	hub := events.New()
 	autoMgr := automation.New(database, hub)
 
+	if webFS != nil {
+		if _, err := fs.Stat(webFS, "index.html"); err != nil {
+			webFS = nil
+		}
+	}
+
 	app := &App{
 		DB:          database,
 		Events:      hub,
 		Automation:  autoMgr,
 		DisableAuth: disableAuth,
+		WebFS:       webFS,
 	}
 	app.Handler = app.buildHandler()
 	return app, nil
@@ -206,8 +220,60 @@ func (a *App) buildHandler() http.Handler {
 	mux.HandleFunc("GET /api/audit/tracks", a.handleListAuditTracks)
 	mux.HandleFunc("POST /api/audit/check", a.handleAuditBatch)
 
-	// SPA static file fallback
-	if webDist := findWebDist(); webDist != "" {
+	// SPA static file fallback (prefer embedded WebFS for standalone binary)
+	if a.WebFS != nil {
+		staticMimeTypes := map[string]string{
+			".html":  "text/html; charset=utf-8",
+			".js":    "application/javascript; charset=utf-8",
+			".css":   "text/css; charset=utf-8",
+			".svg":   "image/svg+xml",
+			".png":   "image/png",
+			".jpg":   "image/jpeg",
+			".jpeg":  "image/jpeg",
+			".webp":  "image/webp",
+			".woff2": "font/woff2",
+			".json":  "application/json; charset=utf-8",
+			".ico":   "image/x-icon",
+		}
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				writeJSON(w, http.StatusNotFound, map[string]any{"error": "Not found"})
+				return
+			}
+			cleaned := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+			if cleaned == "" {
+				cleaned = "index.html"
+			}
+			target := cleaned
+			if info, err := fs.Stat(a.WebFS, target); err != nil || info.IsDir() {
+				if strings.HasPrefix(r.URL.Path, "/assets/") {
+					http.NotFound(w, r)
+					return
+				}
+				target = "index.html"
+			}
+			data, err := fs.ReadFile(a.WebFS, target)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			ext := strings.ToLower(path.Ext(target))
+			if ct, ok := staticMimeTypes[ext]; ok {
+				w.Header().Set("Content-Type", ct)
+			} else {
+				w.Header().Set("Content-Type", "application/octet-stream")
+			}
+			if ext == ".html" {
+				w.Header().Set("Cache-Control", "no-cache")
+			} else if strings.HasPrefix(r.URL.Path, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			}
+			w.WriteHeader(http.StatusOK)
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(data)
+			}
+		})
+	} else if webDist := findWebDist(); webDist != "" {
 		fileServer := http.FileServer(http.Dir(webDist))
 		indexPath := filepath.Join(webDist, "index.html")
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

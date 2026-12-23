@@ -18,11 +18,12 @@ COPY packages/web ./packages/web
 
 RUN pnpm --filter @sonictag/shared build && pnpm --filter @sonictag/web build
 
-# ---- Stage 2: Cross-compile pure Go backend (zero CGO) ----
+# ---- Stage 2: Cross-compile pure Go backend with embedded frontend (zero CGO) ----
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS server-builder
 
 ARG TARGETOS
 ARG TARGETARCH
+ARG APP_VERSION=""
 
 WORKDIR /app/packages/server
 
@@ -30,13 +31,17 @@ COPY packages/server/go.mod packages/server/go.sum ./
 RUN go mod download
 
 COPY packages/server ./
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/sonictag-server .
+COPY --from=web-builder /app/packages/web/dist ./webdist
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
+    -ldflags="-s -w -X github.com/MyFaith/sonictag/packages/server/internal/version.BuildVersion=${APP_VERSION}" \
+    -o /out/sonictag-server .
 
-# ---- Stage 3: Minimal production runtime (Alpine + static FFmpeg + Go binary) ----
+# ---- Stage 3: Minimal production runtime (Alpine + static FFmpeg + single Go binary) ----
 FROM alpine:3.21 AS runner
 
 ENV PORT=3840 \
     HOST=0.0.0.0 \
+    AUTO_OPEN=false \
     SONICTAG_DB_PATH=/data/sonictag.db
 
 RUN apk add --no-cache ca-certificates tzdata
@@ -47,7 +52,6 @@ WORKDIR /app
 
 COPY package.json ./package.json
 COPY --from=server-builder /out/sonictag-server /usr/local/bin/sonictag-server
-COPY --from=web-builder /app/packages/web/dist ./packages/web/dist
 
 RUN mkdir -p /data /music/source /music/target
 

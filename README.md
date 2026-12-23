@@ -34,11 +34,35 @@
 - **Node.js** >= 20 & **pnpm** >= 9（前端 Vue 构建）
 - **ffmpeg**（可选，仅在使用单文件 CUE 无损分轨或特殊音频封装回退时需要）
 
-## Docker 部署（推荐）
+## 单文件直接运行（推荐）
+
+前往 [Releases](https://github.com/MyFaith/sonictag/releases/latest) 下载对应系统的压缩包，解压后直接运行即可，无需安装运行环境（macOS / Linux 压缩包已保留可执行权限）：
+
+| 系统 | 下载文件 |
+| --- | --- |
+| Windows（64 位） | `sonictag-windows-x64.zip` |
+| macOS（Apple 芯片） | `sonictag-macos-arm64.tar.gz` |
+| macOS（Intel 芯片） | `sonictag-macos-x64.tar.gz` |
+| Linux（64 位） | `sonictag-linux-x64.tar.gz` |
+| Linux（ARM64） | `sonictag-linux-arm64.tar.gz` |
+
+启动后会自动打开浏览器，并在控制台显示本机和局域网访问地址。
+
+- **自定义端口**：`PORT=3841 ./sonictag-macos-arm64`（或加上 `--port 3841`）
+- **不自动打开浏览器**：`AUTO_OPEN=false ./sonictag-macos-arm64`（或加上 `--no-open`）
+
+**macOS 首次运行提示**
+
+由于未做 Apple 开发者公证，浏览器下载并解压后首次运行仍可能被系统拦截。可在终端执行以下命令后启动（Intel 机器请替换为 `sonictag-macos-x64`）：
+
+```bash
+xattr -d com.apple.quarantine sonictag-macos-arm64
+./sonictag-macos-arm64
+```
+
+## Docker 部署
 
 镜像已预装 `ffmpeg`，支持 `linux/amd64` 与 `linux/arm64`，开箱即用。首次访问会引导设置登录密码。
-
-镜像托管在 GitHub Container Registry（`ghcr.io`）。仓库为私有时，请先执行 `docker login ghcr.io` 完成登录（用户名填 GitHub 账号，密码填具备 `read:packages` 权限的 Personal Access Token），再拉取镜像。
 
 ### 方式 1：Docker Compose
 
@@ -126,6 +150,7 @@ pnpm start
 | --- | --- | --- |
 | `PORT` | `3840` | 后端 HTTP 服务端口 |
 | `HOST` | `0.0.0.0` | 后端监听地址 |
+| `AUTO_OPEN` | `true` | 启动后自动打开浏览器（Docker / 无图形环境自动跳过） |
 | `SONICTAG_DB_PATH` | `./data/sonictag.db` | SQLite 数据库文件路径（Docker 默认 `/data/sonictag.db`） |
 
 ## 目录结构
